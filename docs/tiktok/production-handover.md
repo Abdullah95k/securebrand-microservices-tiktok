@@ -10,9 +10,9 @@ What the platform needs to deploy tks (M18, decision D-026: tks's first real run
 
 | Image | Dockerfile | Target | Build context | Used by |
 |---|---|---|---|---|
-| `registry.digitalocean.com/securebrand/tks` | `deploy/docker/Dockerfile` | `runtime` (the last stage; also the default) | the repository root (`.`) | every component except the signer, and the migrate hook |
-| `registry.digitalocean.com/securebrand/tks-browser` | `deploy/docker/Dockerfile` | `browser` (Debian with Chromium) | the repository root (`.`) | `tks-signer` only |
-| `registry.digitalocean.com/securebrand/tks-backup` | `deploy/docker/Dockerfile` | `backup` (`postgres:18-alpine` with `tksctl`) | the repository root (`.`) | the daily backup CronJob (M16) |
+| `registry.securebrand.internal/tks` | `deploy/docker/Dockerfile` | `runtime` (the last stage; also the default) | the repository root (`.`) | every component except the signer, and the migrate hook |
+| `registry.securebrand.internal/tks-browser` | `deploy/docker/Dockerfile` | `browser` (Debian with Chromium) | the repository root (`.`) | `tks-signer` only |
+| `registry.securebrand.internal/tks-backup` | `deploy/docker/Dockerfile` | `backup` (`postgres:18-alpine` with `tksctl`) | the repository root (`.`) | the daily backup CronJob (M16) |
 
 The first two hold every tks binary (`/usr/local/bin/tks-*`, `tksctl`); the backup image holds `tksctl` with PostgreSQL 18's `pg_dump` and `pg_restore`. Tag all three with the pinned commit's SHA. CI builds and scans all three on every change (Trivy: a critical vulnerability with a fix fails the build).
 
@@ -25,11 +25,11 @@ The first two hold every tks binary (`/usr/local/bin/tks-*`, `tksctl`); the back
 
   | Key | Value |
   |---|---|
-  | `image.repository` | `registry.digitalocean.com/securebrand/tks` (already in the values file) |
+  | `image.repository` | `registry.securebrand.internal/tks` (already in the values file) |
   | `image.tag` | the commit SHA |
-  | `image.browserRepository` | `registry.digitalocean.com/securebrand/tks-browser` (already in the values file) |
+  | `image.browserRepository` | `registry.securebrand.internal/tks-browser` (already in the values file) |
   | `image.browserTag` | the commit SHA |
-  | `image.backupRepository` | `registry.digitalocean.com/securebrand/tks-backup` (already in the values file) |
+  | `image.backupRepository` | `registry.securebrand.internal/tks-backup` (already in the values file) |
   | `image.backupTag` | the commit SHA |
 
   `imagePullSecrets` if the cluster needs one to pull from the registry.

@@ -179,7 +179,7 @@ keda:
   authParams: [sasl, username, password]
   # Or KEDA parameters mapped to the Secret's own keys, e.g. the platform's
   # {username: KAFKA_USER, password: KAFKA_PASSWORD, ca: KAFKA_CA_CERT};
-  # then sasl and tls (scram_sha256, enable) go in each trigger, and the
+  # then sasl and tls (scram_sha512, enable) go in each trigger, and the
   # brokers can come from the scaled container's environment
   # (bootstrapServersFromEnv: TKS_KAFKA__BROKERS).
   authKeys: {}
