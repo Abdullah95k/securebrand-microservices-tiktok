@@ -12,7 +12,7 @@ import sys
 
 import yaml
 
-REGISTRY = "registry.digitalocean.com/securebrand/"
+REGISTRY = "registry.securebrand.internal/"
 # KEDA maxima above the platform's starting 3 partitions, where the topics
 # a component reads have more: the persister reads tt.post.v1 (6
 # partitions) and tt.comment.v1 (12) (the master, 2026-11-15).
@@ -76,7 +76,7 @@ def main(path):
                 errs.append(f"{name}: maxReplicaCount {n} over its topics' partitions")
             for t in d["spec"]["triggers"]:
                 m = t["metadata"]
-                if m.get("sasl") != "scram_sha256" or m.get("tls") != "enable" or "bootstrapServersFromEnv" not in m:
+                if m.get("sasl") != "scram_sha512" or m.get("tls") != "enable" or "bootstrapServersFromEnv" not in m:
                     errs.append(f"{name}: KEDA trigger not on the platform's SCRAM over TLS brokers")
     missing = set(ROLES) - seen
     if missing:

@@ -21,11 +21,11 @@
 image:
   # The platform builds the three images from a commit of this repository and
   # keeps them in its registry; the tags are that commit's full SHA.
-  repository: registry.digitalocean.com/securebrand/tks
+  repository: registry.securebrand.internal/tks
   tag: ""
-  browserRepository: registry.digitalocean.com/securebrand/tks-browser
+  browserRepository: registry.securebrand.internal/tks-browser
   browserTag: ""
-  backupRepository: registry.digitalocean.com/securebrand/tks-backup
+  backupRepository: registry.securebrand.internal/tks-backup
   backupTag: ""
 
 platformSecret:
@@ -231,7 +231,7 @@ keda:
   bootstrapServersFromEnv: TKS_KAFKA__BROKERS
   authSecret: platform-credentials
   authKeys: {username: KAFKA_USER, password: KAFKA_PASSWORD, ca: KAFKA_CA_CERT}
-  sasl: scram_sha256
+  sasl: scram_sha512
   tls: enable
 
 # The daily dump of schema tt (M16; docs/runbooks/tks-backup.md), 02:17
