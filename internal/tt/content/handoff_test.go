@@ -224,6 +224,16 @@ func TestCandidate(t *testing.T) {
 			t.Errorf("%s (%s): %s, want %s", tc.state, tc.reason, got, tc.want)
 		}
 	}
+	// One another collector handed over keeps that collector's source.
+	handed := &storedCandidate{ref: "u:handed", state: "pending", found: t0, updated: t0,
+		sources: []storedSource{{how: "handoff", via: "igs:ig", first: t0, seen: 1,
+			evidence: []byte(`{"found_by":"igs","source":"SOURCE_LINK_IN_CONTENT","source_platform":"ig"}`)}}}
+	h := handed.event()
+	h.Seal()
+	if hm := h.Msg.(*discoveryv1.Candidate); Check(hm, prod) != nil || hm.Source != discoveryv1.Source_SOURCE_LINK_IN_CONTENT ||
+		hm.SourcePlatform != "ig" {
+		t.Errorf("handed-over candidate: %v %v", Check(hm, prod), hm)
+	}
 	// A candidate known by username only.
 	bare := &storedCandidate{ref: "u:someone", state: "pending", found: t0, updated: t0,
 		sources: []storedSource{{how: "following", via: "6900000000000000001", first: t0, seen: 1}}}
