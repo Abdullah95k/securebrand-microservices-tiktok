@@ -603,4 +603,5 @@ From the kickoff research (public sources only; details and citations in [`metho
   - `tt.facebook_discovery` is off again: fbs reads `discovery.candidate.v1`.
   - Co-authors, people tags and Iraq trending are marked TODO(D-027) in `internal/tt/parse/posts.go` and `internal/tt/stage/discover.go`, waiting for the platform's captures.
   - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#the-keyword-list-and-analysiss-inputs).
+- **2026-12-20 (M12 build session, for the master):** the `keyword-list` volume is `optional: true`, so the scheduler starts before the platform creates the Secret. The loader reads no list while the file is missing (the master's suggestion).
 
