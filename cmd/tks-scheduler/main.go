@@ -169,6 +169,16 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			return c.Run(ctx)
 		})
 	}
+	if cfg.Scheduler.Score.Enabled {
+		// The account score and tiers (owner D-027).
+		scorer := &scheduler.Scorer{DB: db, Cfg: cfg}
+		loops = append(loops, func(ctx context.Context) error {
+			return sharedsched.Every(ctx, "account-score", time.Minute, func(ctx context.Context) error {
+				_, err := scorer.Tick(ctx)
+				return err
+			})
+		})
+	}
 	// A5: the last 24 hours priced (tks_cost_per_account_usd); over the
 	// owner's budget per account, backfills pause and checks go on.
 	meter := &cost.Meter{DB: db, RDB: rdb, NS: cfg.Kafka.TopicPrefix, Cfg: cfg}

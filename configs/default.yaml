@@ -292,10 +292,20 @@ scheduler:
   # pages a budget slows down first.
   rate_window: 336h          # 14 days
   tiers:
-    - {name: T0, min_posts_per_day: 10, interval: 3h}
-    - {name: T1, min_posts_per_day: 1, interval: 3h}
-    - {name: T2, min_posts_per_day: 0.142857, interval: 3h}    # weekly or more
-    - {name: T3, min_posts_per_day: 0, interval: 3h}
+    - {name: T0, min_posts_per_day: 10, interval: 3h, min_score: 0.75}
+    - {name: T1, min_posts_per_day: 1, interval: 3h, min_score: 0.5}
+    - {name: T2, min_posts_per_day: 0.142857, interval: 3h, min_score: 0.25}    # weekly or more
+    - {name: T3, min_posts_per_day: 0, interval: 3h, min_score: 0}
+  # The account score (owner D-027): reach, relevance and activity set each
+  # monitored account's tier above. Off: every account stays in T2.
+  score:
+    enabled: false
+    every: 1h            # each account is scored again after this
+    batch: 2000          # accounts scored a tick
+    reach: 0.3
+    relevance: 0.4
+    activity: 0.3
+    activity_full: 3     # posts a day that count as fully active
   dormant_after: 2160h       # 90 days
   dormant_interval: 3h
   # Comments on posts older than incremental_overlap are refreshed on the

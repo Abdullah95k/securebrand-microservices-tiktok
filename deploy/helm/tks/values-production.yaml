@@ -59,6 +59,12 @@ config:
     raw_rest_prefix: "tks/30d/"
     # Dumps under tks/postgres/ in S3_BUCKET_BACKUPS (the backup job).
     backup_prefix: "tks/"
+  # The account score sets each monitored account's tier (T0 best to T3)
+  # from reach, relevance and activity, so the budget slows the lowest
+  # tiers first and a backlog runs the best accounts first (owner D-027).
+  scheduler:
+    score:
+      enabled: true
   tt:
     # Lever 1 (D-054, the master's test 2026-11-11, report 4 against report
     # 3): 50 comments and 20 replies a page instead of the web app's 20 and
@@ -165,6 +171,9 @@ config:
       # No cap on admissions (owner D-008: no discovery caps in production);
       # the paced admission queue (admission.per_hour) is the only brake.
       max_new_per_day: 0
+      # Accounts the Iraq score did not pass are admitted too, after every
+      # qualified one, and crawled last (owner D-027).
+      admit_low_relevance: true
       # Discovered accounts are treated the same way as the owner's (owner
       # D-076, 2026-11-14): one that goes quiet stays monitored with the
       # lighter inactive checks, and those moved to the dormant list before

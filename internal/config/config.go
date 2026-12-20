@@ -403,6 +403,11 @@ type Discovery struct {
 	// MaxNewPerDay caps accounts discovery adds a day, for testing; 0 is no
 	// cap (the owner's decision for production: the budget paces them).
 	MaxNewPerDay int `koanf:"max_new_per_day"`
+	// AdmitLowRelevance also admits the accounts the Iraq score did not
+	// pass (state not_iraqi), after every qualified one: they are kept and
+	// monitored, crawled last (their score puts them in the last tiers;
+	// owner D-027).
+	AdmitLowRelevance bool `koanf:"admit_low_relevance"`
 	// QuietMoves moves a discovered account that went quiet (private,
 	// banned, gone, or no post within entry.active_for) from monitoring to
 	// the dormant list. Off, it stays monitored like an owner's account,
@@ -1037,6 +1042,11 @@ type Scheduler struct {
 	DormantInterval time.Duration `koanf:"dormant_interval"`
 	PostRefresh     PostRefresh   `koanf:"post_refresh"`
 	Budget          Budget        `koanf:"budget"`
+	// Score ranks every monitored account by reach, relevance and activity
+	// and sets its tier from Tiers' MinScore (owner D-027, 2026-12-20), so
+	// a budget slows the lowest tiers first and a backlog runs the best
+	// accounts first.
+	Score AccountScore `koanf:"score"`
 }
 
 // Tier is one adaptive scheduling tier.
@@ -1044,6 +1054,26 @@ type Tier struct {
 	Name           string        `koanf:"name"`
 	MinPostsPerDay float64       `koanf:"min_posts_per_day"`
 	Interval       time.Duration `koanf:"interval"`
+	// MinScore is the account score (0 to 1) an account needs for this
+	// tier; the first tier, in order, whose MinScore it reaches is its own.
+	MinScore float64 `koanf:"min_score"`
+}
+
+// AccountScore is the account score (scheduler.score): reach (followers on
+// a log scale, 10 million = 1), relevance (an owner's account 1; a
+// discovered one its Iraq score over tt.discovery.score.pass) and activity
+// (posts a day over RateWindow on a log scale, ActivityFull = 1), weighted.
+// An account not active, or without a post for DormantAfter, gets the last
+// tier whatever its score.
+type AccountScore struct {
+	Enabled bool          `koanf:"enabled"`
+	Every   time.Duration `koanf:"every"`
+	Batch   int           `koanf:"batch"`
+	// Weights; they need not add up to 1 (they are normalised).
+	Reach        float64 `koanf:"reach"`
+	Relevance    float64 `koanf:"relevance"`
+	Activity     float64 `koanf:"activity"`
+	ActivityFull float64 `koanf:"activity_full"`
 }
 
 // PostRefresh re-reads the comments of posts older than the timeline

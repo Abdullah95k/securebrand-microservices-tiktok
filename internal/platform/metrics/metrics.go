@@ -208,6 +208,7 @@ var (
 	// buckets hold the targets (median 1.5 h, 99 % in 3 h, 99.9 % in 6 h).
 	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh); backfills are not counted.",
 		[]float64{300, 900, 1800, 3600, 5400, 7200, 9000, 10800, 14400, 21600, 43200, 86400}, "mode")
+	AccountsByTier    = gaugeVec("accounts_by_tier", "tks monitored accounts by scheduling tier, set from the account score (scheduler.score; leader scheduler).", "tier")
 	ScheduledAccounts = gaugeVec("scheduled_accounts", "tks accounts on the schedule, by account status (active, private, unavailable, banned, unknown).", "status")
 	PostRefreshes     = counterVec("post_refreshes_total", "Post comment refreshes dispatched, by kind (refresh, recrawl).", "kind")
 	BreakerState      = gaugeVec("breaker_state", "Circuit breaker state (0 closed, 1 half-open, 2 open).", "name")

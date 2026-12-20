@@ -190,6 +190,36 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// With admit_low_relevance, accounts the Iraq score did not pass are
+// admitted too, after every qualified one (owner D-027: kept, crawled last).
+func TestAdmitLowRelevance(t *testing.T) {
+	c := newCandidates(t)
+	ctx := context.Background()
+	c.exec(`INSERT INTO discovery_candidates (account_ref, user_id, state, score, first_seen_at, last_seen_at) VALUES
+		('u:low', 31, 'not_iraqi', 0.3, $1, $1), ('u:good', 32, 'qualified', 1.5, $1, $1)`, c.now)
+	client, err := EnsureClient(ctx, c.db, c.d.Cfg.TT.Discovery.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.d.Admit(ctx, client, 10); err != nil || n != 1 {
+		t.Fatalf("off: admitted %d, %v", n, err)
+	}
+	if st, _ := c.state("u:low"); st != StateNotIraqi {
+		t.Errorf("off: low relevance %s", st)
+	}
+	c.d.Cfg.TT.Discovery.AdmitLowRelevance = true
+	if n, err := c.d.Admit(ctx, client, 10); err != nil || n != 1 {
+		t.Fatalf("on: admitted %d, %v", n, err)
+	}
+	var prio int
+	if err := c.db.QueryRow(ctx, `SELECT admit_priority FROM account_schedule WHERE account_ref = 'u:low'`).Scan(&prio); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := c.state("u:low"); st != StateAdded || prio != accounts.PriorityDiscovered+30 {
+		t.Errorf("on: %s, priority %d", st, prio)
+	}
+}
+
 // Admit registers qualified accounts under the discovery client, the
 // highest score first, paced behind the owner's by score, up to the day's
 // cap when one is set; one a client removed meanwhile is blocked instead.

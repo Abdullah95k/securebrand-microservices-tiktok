@@ -39,3 +39,22 @@ Two topics hold what tks could not finish: **`tks.task.dlq`** (kept 14 days), th
 3. **Progress is kept** in the consumer group `tks-tt-dlq-replay` (with the topic prefix): offsets are committed after each batch is sent, so a replay that stops halfway resumes where it stopped and a second one does not replay the first's records again. The command prints what it did: records replayed, jobs reopened and records skipped.
 
 Not replaying is safe too: the account's next scheduled check reads it again, and nothing collected is lost.
+
+## Account score and tiers
+
+Owner D-027 (2026-12-20). With `scheduler.score.enabled` (on in production), the leader scores every monitored account about once an hour (`tks-scheduler`, loop `account-score`, `internal/tt/scheduler/score.go`).
+
+- **Parts**, each from 0 to 1, weighted 0.3 / 0.4 / 0.3:
+  - **reach:** followers on a log scale; 10 million counts as 1.
+  - **relevance:** an owner's account is 1; a discovered account gets its Iraq score over `tt.discovery.score.pass`.
+  - **activity:** posts a day over `scheduler.rate_window` on a log scale; 3 a day counts as 1.
+- **Tier:** the first of `scheduler.tiers` whose `min_score` the score reaches (T0 ≥ 0.75, T1 ≥ 0.5, T2 ≥ 0.25, else T3). An account that is private, banned, gone, or has had no post for `scheduler.dormant_after` is T3 whatever its score.
+- **What tiers change:**
+  - The budget's `stretch_tiers` slow T3 and T2 first.
+  - `post_refresh`'s 14–30-day window refreshes T0 and T1 only.
+  - When more accounts are due than a planner tick takes, the best tiers go first.
+  - Before this, every account sat in T2.
+- **Low relevance:** with `tt.discovery.admit_low_relevance` (on in production), accounts the Iraq score did not pass are admitted after every qualified one. Their score puts them in the last tiers.
+
+To look: `SELECT tier, count(*), round(avg(score)::numeric, 2) FROM tt.account_schedule WHERE enabled GROUP BY 1 ORDER BY 1`. One account's parts are in `score_parts`. Metric: `tks_accounts_by_tier{tier}`.
+

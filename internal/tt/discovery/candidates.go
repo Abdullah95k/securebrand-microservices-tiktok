@@ -620,15 +620,21 @@ func (d *Discoverer) Admit(ctx context.Context, client uuid.UUID, n int) (int, e
 	return added, nil
 }
 
-// admitOne settles the best qualified candidate, in one transaction:
-// registered (added), or blocked. more is false when none is left.
+// admitOne settles the best qualified candidate (or, with
+// tt.discovery.admit_low_relevance, the best not Iraqi one once none is
+// qualified), in one transaction: registered (added), or blocked. more is
+// false when none is left.
 func (d *Discoverer) admitOne(ctx context.Context, client uuid.UUID, now time.Time) (more, added bool, err error) {
 	err = pgx.BeginFunc(ctx, d.DB, func(tx pgx.Tx) error {
 		var ref string
 		var uid *int64
 		var score *float64
-		err := tx.QueryRow(ctx, `SELECT account_ref, user_id, score FROM discovery_candidates WHERE state = 'qualified'
-			ORDER BY score DESC NULLS LAST, first_seen_at, account_ref LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&ref, &uid, &score)
+		// Qualified accounts first; then, with admit_low_relevance, the ones
+		// the Iraq score did not pass (owner D-027: kept, crawled last).
+		err := tx.QueryRow(ctx, `SELECT account_ref, user_id, score FROM discovery_candidates
+			WHERE state = 'qualified' OR ($1 AND state = 'not_iraqi')
+			ORDER BY state = 'qualified' DESC, score DESC NULLS LAST, first_seen_at, account_ref LIMIT 1 FOR UPDATE SKIP LOCKED`,
+			d.Cfg.TT.Discovery.AdmitLowRelevance).Scan(&ref, &uid, &score)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
