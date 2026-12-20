@@ -178,6 +178,9 @@ envFrom:
   secret:
     secretName: {{ $root.Values.keywordList.existingSecret }}
     items: [{key: {{ $root.Values.keywordList.key }}, path: {{ $root.Values.keywordList.key }}}]
+    # Optional: the scheduler starts before the platform creates the Secret
+    # (the loader reads no list while the file is missing).
+    optional: true
 {{- end }}
 - name: tmp
   {{- with .tmpMB }}

@@ -180,3 +180,12 @@ func TestAnalysisInbox(t *testing.T) {
 		t.Fatalf("claimed %+v, %v; want the analysed candidate first", claimed, err)
 	}
 }
+
+// Before the platform creates the keyword-list Secret the file is missing:
+// the loader reads no list and the scheduler runs on.
+func TestKeywordFileMissing(t *testing.T) {
+	k := &KeywordFileLoader{Path: filepath.Join(t.TempDir(), "keywords.tsv")}
+	if err := k.Tick(context.Background()); err != nil {
+		t.Fatalf("a missing keyword file: %v", err)
+	}
+}

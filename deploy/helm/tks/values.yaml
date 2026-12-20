@@ -133,7 +133,8 @@ tlsFiles:
 # The platform's keyword list (owner D-027): a Secret holding key
 # ("term<TAB>language[<TAB>group]" per line), mounted read-only at
 # mountPath on the scheduler only; point config.tt.discovery.keywords_file
-# at <mountPath>/<key>. Empty existingSecret: not mounted.
+# at <mountPath>/<key>. Empty existingSecret: not mounted. The volume is
+# optional: until the Secret exists the scheduler runs with no list.
 keywordList:
   existingSecret: ""
   key: keywords.tsv
