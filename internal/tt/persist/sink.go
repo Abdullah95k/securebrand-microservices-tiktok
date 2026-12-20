@@ -93,6 +93,12 @@ func (Sink) Entity(topic string) string {
 // subtitles last; then
 // the contract's events for what changed (Content).
 func (s Sink) Write(ctx context.Context, msgs []proto.Message) error {
+	if s.W.Erasure != nil {
+		var err error
+		if msgs, err = s.W.Erasure.Rewrite(ctx, msgs); err != nil {
+			return err
+		}
+	}
 	var (
 		accounts []*ttv1.Account
 		posts    []*ttv1.Post

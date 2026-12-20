@@ -619,4 +619,11 @@ From the kickoff research (public sources only; details and citations in [`metho
   - They are handed over as MediaRole `PROFILE_PICTURE`, owned by `tt:account:<author id>`.
   - Media files go to TikTok's CDN directly, never through a proxy tier, so never through `tablet_iq`.
   - Metric: `tks_commenter_avatars_total{result=queued|known}`; job counter `avatars_queued`.
+- **2026-12-20 (M12 build session, for the master; owner D-098):** **erasure of personal data (`lifecycle.erasure.v1`, contracts v1.8.0).** Details in ADR 0007 §30.
+  - The scheduler's leader reads the topic (group `tks-erasure`) and records each request for a TikTok account in `tt.erasures`. `tt.erasure.mode` is `record` in production: requests are counted, nothing changes. The master switches it to `apply` in gitops.
+  - Apply deletes the account's profile, history, `people` row, profile pictures (including commenter avatars), monitoring, labels, sources and discovery rows.
+  - It keeps posts, comments, media and metrics with their text, under a stand-in id in Postgres and the replacement ID on the contract. Affected posts and comments are sent again with a higher version, and the account's keys are tombstoned on `content.account.v1` and `content.account_snapshot.v1`.
+  - The persister and the media downloader rewrite the account's later records the same way.
+  - A recheck 10 minutes later drops the subject's id. A replay changes nothing.
+  - Metrics: `tks_erasure_records_total`, `tks_erasure_requests_total`, `tks_erasure_rows_total`, `tks_erasure_pending` and `tks_erasure_suppressed_total`.
 

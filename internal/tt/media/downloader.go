@@ -73,7 +73,18 @@ type Downloader struct {
 	// the latest (tt.content.media.delete_after; the Sweeper): recorded on
 	// the row when the file is handed over.
 	DeleteAfter time.Duration
-	Now         func() time.Time
+	// Erasure checks a file against the erased accounts before it is
+	// stored (owner D-098; erasure.Suppressor): an erased person's profile
+	// picture is never downloaded again, and their other media is stored
+	// under the stand-in. nil checks nothing.
+	Erasure Suppressor
+	Now     func() time.Time
+}
+
+// Suppressor is the erasure check (erasure.Suppressor.Media): drop is true
+// for a file that must not be stored; otherwise m may be rewritten.
+type Suppressor interface {
+	Media(ctx context.Context, m *ttv1.Media) (drop bool, err error)
 }
 
 // NewHTTPClient returns a client for TikTok's media hosts: direct egress,
@@ -156,6 +167,16 @@ func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 		return nil // nothing that can be stored
 	}
 	kind := Kind(m.Kind)
+	if d.Erasure != nil {
+		drop, err := d.Erasure.Media(ctx, m)
+		if err != nil {
+			return err
+		}
+		if drop {
+			metrics.MediaOutcome.WithLabelValues(kind, "erased").Inc()
+			return nil
+		}
+	}
 	var status string
 	err := d.DB.QueryRow(ctx, `SELECT status FROM media WHERE media_id = $1`, m.MediaId).Scan(&status)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

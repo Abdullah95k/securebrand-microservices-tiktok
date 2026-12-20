@@ -324,6 +324,9 @@ type TT struct {
 	// FacebookDiscovery sends facebook.com links in monitored accounts'
 	// bios to the Facebook collector (owner D-065; internal/tt/fbdisc).
 	FacebookDiscovery FacebookDiscovery `koanf:"facebook_discovery"`
+	// Erasure carries out lifecycle.erasure.v1's requests (owner D-098;
+	// internal/tt/erasure).
+	Erasure TTErasure `koanf:"erasure"`
 	// Cost prices tks's day (build brief §8 A5) and holds the owner's
 	// budget per account (D9).
 	Cost TTCost `koanf:"cost"`
@@ -374,6 +377,18 @@ type Admission struct {
 	IPRequestsPerDay int     `koanf:"ip_requests_per_day"`
 	PageSignsPerDay  int     `koanf:"page_signs_per_day"`
 	SignedShare      float64 `koanf:"signed_share"`
+}
+
+// TTErasure is the erasure of personal data (owner D-098, contracts
+// v1.8.0): an erased account's profile, history, pictures and labels go;
+// its posts and comments stay under the request's replacement ID.
+type TTErasure struct {
+	// Mode is off (lifecycle.erasure.v1 not read), record (requests kept
+	// and counted, nothing changed) or apply.
+	Mode string `koanf:"mode"`
+	// Recheck is how long after applying a request it is applied once
+	// more, to catch what the persister wrote meanwhile.
+	Recheck time.Duration `koanf:"recheck"`
 }
 
 // FacebookDiscovery is the hand-off of Facebook links to the Facebook
@@ -1518,6 +1533,9 @@ func (t TT) validate() []error {
 	}
 	if t.Content.Media.DeleteAfter < MinMediaLifetime {
 		errs = append(errs, fmt.Errorf("tt.content.media.delete_after %s must be at least 24h (the contract's minimum)", t.Content.Media.DeleteAfter))
+	}
+	if m := t.Erasure.Mode; m != "off" && m != "record" && m != "apply" {
+		errs = append(errs, fmt.Errorf("tt.erasure.mode %q must be off, record or apply", m))
 	}
 	if t.Content.Media.SweepEvery <= 0 {
 		errs = append(errs, errors.New("tt.content.media.sweep_every must be > 0"))

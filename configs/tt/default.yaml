@@ -152,6 +152,14 @@ tt:
   # Facebook links in monitored accounts' bios, sent once each to the
   # Facebook collector (owner D-065; internal/tt/fbdisc). Off by default;
   # the key comes from a Secret (TKS_TT__FACEBOOK_DISCOVERY__API_KEY).
+  # Erasure of personal data (owner D-098; internal/tt/erasure): the
+  # leader reads lifecycle.erasure.v1 (group tks-erasure). record keeps and
+  # counts each request without changing anything; apply carries it out
+  # (the account's profile, history, pictures and labels deleted, its posts
+  # and comments kept under the replacement ID). off reads nothing.
+  erasure:
+    mode: "off"
+    recheck: 10m
   facebook_discovery:
     enabled: false
     api_url: ""

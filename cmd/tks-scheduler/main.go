@@ -30,6 +30,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/content"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/cost"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/fbdisc"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/scheduler"
@@ -93,9 +94,10 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	fin.Entry = disc.Entry
 	var cands *content.Candidates
 	var xp *content.XPlat
+	var ce *content.Emitter
 	if cfg.TT.Content.Enabled {
 		// The shared contract's coverage and candidates (M15b).
-		ce := &content.Emitter{DB: db, Producer: producer, Options: conformance.Options{Production: cfg.TT.Content.Production}}
+		ce = &content.Emitter{DB: db, Producer: producer, Options: conformance.Options{Production: cfg.TT.Content.Production}}
 		fin.Content, reaper.Content = ce, ce
 		cands = &content.Candidates{E: ce}
 		if cfg.TT.Discovery.SourceOn(xplat.Source) {
@@ -188,6 +190,22 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			}
 			return c.Run(ctx)
 		})
+	}
+	if mode := cfg.TT.Erasure.Mode; mode == erasure.ModeRecord || mode == erasure.ModeApply {
+		// Erasure of personal data (owner D-098): the requests are read and
+		// recorded by the leader alone, then counted (record) or carried
+		// out (apply) a minute at a time.
+		secret := []byte(cfg.Privacy.AuthorHMACKey)
+		inbox := &erasure.Inbox{DB: db, Secret: secret, Options: conformance.Options{Production: cfg.TT.Content.Production}}
+		applier := &erasure.Applier{DB: db, Secret: secret, Mode: mode, Content: ce, Recheck: cfg.TT.Erasure.Recheck}
+		loops = append(loops, func(ctx context.Context) error {
+			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: erasure.Group,
+				Topics: []string{erasure.Topic}, MaxInflight: 1, MaxInflightPerPartition: 1}, inbox.Handle)
+			if err != nil {
+				return err
+			}
+			return c.Run(ctx)
+		}, func(ctx context.Context) error { return sharedsched.Every(ctx, "erasure", time.Minute, applier.Tick) })
 	}
 	if cfg.Scheduler.Score.Enabled {
 		// The account score and tiers (owner D-027).

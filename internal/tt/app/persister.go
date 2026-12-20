@@ -11,6 +11,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/connect"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/content"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	ttpersist "github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/persist"
 )
 
@@ -25,7 +26,10 @@ func NewPersister(cfg *config.Config, db *pgxpool.Pool, linger time.Duration, no
 		return nil, err
 	}
 	w := &ttpersist.Writer{DB: db, CommentsRetention: time.Duration(cfg.TT.Retention.CommentsDays) * 24 * time.Hour, Now: now,
-		Sightings: cfg.TT.Discovery.SourceOn}
+		Sightings: cfg.TT.Discovery.SourceOn,
+		// Erased accounts (owner D-098): applied requests only, so this is
+		// a no-op until the leader applies one.
+		Erasure: &erasure.Suppressor{DB: db, Secret: []byte(cfg.Privacy.AuthorHMACKey)}}
 	var ce ttpersist.ContentEmitter
 	if cfg.TT.Content.Enabled {
 		p, err := kafka.NewProducer(kcfg)

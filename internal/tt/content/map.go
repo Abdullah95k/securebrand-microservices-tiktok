@@ -44,7 +44,12 @@ const roundedFrom = 10_000
 // ID returns the contract ID "tt:<kind>:<native id>".
 func ID(kind, native string) string { return Platform + ":" + kind + ":" + native }
 
-func idOf(kind string, n int64) string { return ID(kind, strconv.FormatInt(n, 10)) }
+func idOf(kind string, n int64) string {
+	if kind == "account" {
+		return ID(kind, accountNative(n))
+	}
+	return ID(kind, strconv.FormatInt(n, 10))
+}
 
 // collectorVersion is the build's VCS revision, or "dev".
 var collectorVersion = func() string {
@@ -233,7 +238,7 @@ func personRef(p *ttv1.Person) *contentv1.AccountRef {
 	r := &contentv1.AccountRef{Platform: Platform, Handle: p.Username, DisplayName: p.Nickname,
 		Url: AccountURL(p.Username), Verified: p.Verified, PictureUrl: p.AvatarUrl}
 	if p.UserId != nil && *p.UserId != 0 {
-		r.NativeId = strconv.FormatInt(*p.UserId, 10)
+		r.NativeId = accountNative(*p.UserId)
 		r.Id = ID("account", r.NativeId)
 	}
 	if p.SecUid != "" {
@@ -453,7 +458,7 @@ func Post(p *ttv1.Post, owner *Owner, captions []*contentv1.CaptionTrack) []*Eve
 	if p.Title != "" {
 		m.Title = &contentv1.Text{Text: p.Title, PlatformLanguage: language(p.TextLanguage)}
 	}
-	acct := &contentv1.AccountRef{Id: m.AccountId, Platform: Platform, NativeId: strconv.FormatInt(p.UserId, 10)}
+	acct := &contentv1.AccountRef{Id: m.AccountId, Platform: Platform, NativeId: accountNative(p.UserId)}
 	if owner != nil {
 		m.Url = PostURL(owner.Username, p.PostId, photo)
 		acct.Handle, acct.DisplayName, acct.Url, acct.Verified = owner.Username, owner.Nickname, AccountURL(owner.Username), owner.Verified
