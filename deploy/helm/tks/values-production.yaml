@@ -187,7 +187,12 @@ config:
       # again only with a fix that bootstraps far less on res_iq.
       # repost (M19, owner D-047): monitored accounts' reposts tabs every
       # 7 days and each checked candidate's once, on the ISP tier.
-      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: false, feed: false, repost: true}
+      # xplat and handoff (owner D-027, 2026-12-20): other platforms'
+      # accounts named in bios and captions go to their collectors on
+      # discovery.candidate.v1, and the accounts other collectors found for
+      # TikTok come in as the source "handoff".
+      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: false, feed: false, repost: true,
+        xplat: true, handoff: true}
       search:
         tier: res_iq
         every: 24h
@@ -197,10 +202,11 @@ config:
         every: 6h
         reads: 3
     # Facebook links in monitored accounts' bios, sent once each to the
-    # Facebook collector (owner D-065, 2026-11-13). Off until the platform
-    # sets api_url (from fbs) and creates the Secret below; then enabled.
+    # Facebook collector (owner D-065, 2026-11-13). On (owner D-027); it
+    # sends nothing until the platform sets api_url (from fbs) and creates
+    # the Secret below.
     facebook_discovery:
-      enabled: false
+      enabled: true
       api_url: ""
       max_per_day: 200
     cost:

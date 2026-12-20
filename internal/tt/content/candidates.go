@@ -307,6 +307,21 @@ func (cd *storedCandidate) event() *Event {
 	}
 	if len(cd.sources) > 0 {
 		m.Source = candidateSource(cd.sources[0].how)
+		if cd.sources[0].how == "handoff" {
+			// Found by another collector (owner D-027): its own source, kept
+			// in the evidence, else a profile link.
+			m.Source = discoveryv1.Source_SOURCE_PROFILE_LINK
+			var x struct {
+				Source         string `json:"source"`
+				SourcePlatform string `json:"source_platform"`
+			}
+			if json.Unmarshal(cd.sources[0].evidence, &x) == nil {
+				if v, ok := discoveryv1.Source_value[x.Source]; ok && v != 0 {
+					m.Source = discoveryv1.Source(v)
+				}
+				m.SourcePlatform = x.SourcePlatform
+			}
+		}
 	}
 	for _, s := range cd.sources {
 		ev := &discoveryv1.Evidence{Via: s.how, Sightings: s.seen, KeywordId: s.keywordID, Keyword: s.keyword, Language: s.language}
