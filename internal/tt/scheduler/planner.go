@@ -120,7 +120,9 @@ func (p *Planner) Tick(ctx context.Context) error {
 		WITH d AS (
 			SELECT account_ref FROM account_schedule s
 			WHERE enabled AND admitted_at IS NOT NULL AND next_run_at <= $5 AND (paused_until IS NULL OR paused_until < $5)
-			ORDER BY next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED
+			-- The best tiers first when more are due than a tick takes (the
+			-- account score sets tier; owner D-027).
+			ORDER BY tier, next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
 		UPDATE account_schedule s SET
 			next_run_at = $5::timestamptz + make_interval(secs => s.interval_seconds

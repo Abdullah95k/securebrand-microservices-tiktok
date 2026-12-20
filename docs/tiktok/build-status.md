@@ -576,3 +576,11 @@ From the kickoff research (public sources only; details and citations in [`metho
   - `values-production.yaml` turns on both sources and `facebook_discovery`.
   - The platform still needs to give `tks-tt-handoff` read on `discovery.candidate.v1`, and set the Facebook collector's `api_url` and Secret.
   - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#cross-platform-hand-offs).
+- **2026-12-20 (M12 build session, for the master; owner D-027 (a) B5–B6):** **account score and tiers.**
+  - The leader scores every monitored account hourly from reach, relevance and activity (migration 00022: `score`, `score_parts`, `scored_at`). The score sets `tier` (T0 to T3); quiet accounts go to T3.
+  - Until now nothing set `tier`, so every account was T2. The budget's stretch and the 14–30-day post refresh now finally tell accounts apart.
+  - The planner takes due accounts by tier first.
+  - `tt.discovery.admit_low_relevance` admits accounts the Iraq score did not pass, after every qualified one.
+  - Both are on in `values-production.yaml`. The Iraq filter (B5: location, +964, dialect and places in `Candidate.relevance`) already existed.
+  - Runbook: [`tks-operations.md`](../runbooks/tks-operations.md#account-score-and-tiers).
+
