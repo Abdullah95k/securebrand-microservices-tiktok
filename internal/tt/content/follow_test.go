@@ -16,7 +16,7 @@ import (
 
 func follow(at time.Time, dir ttv1.FollowDirection, person int64, followers int64) *ttv1.Follow {
 	return &ttv1.Follow{Obs: &commonv1.Observation{ObservedAt: timestamppb.New(at)}, UserId: 7001, Direction: dir,
-		Person: &ttv1.Person{AuthorKey: []byte{1}, UserId: proto.Int64(person), Username: "fan", Nickname: "Fan"},
+		Person:  &ttv1.Person{AuthorKey: []byte{1}, UserId: proto.Int64(person), Username: "fan", Nickname: "Fan"},
 		Private: proto.Bool(false), VideoCount: proto.Int64(3), FollowerCount: proto.Int64(followers)}
 }
 
