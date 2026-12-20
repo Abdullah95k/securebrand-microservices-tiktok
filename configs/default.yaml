@@ -350,6 +350,9 @@ api:
   max_running_p0_jobs_per_client: 50
   max_running_p0_jobs: 0       # on-demand jobs running fleet-wide; 0 = no cap
   default_rate_per_minute: 600
+  # Every data:read or discovery:read client sees names, bio, links and
+  # comment authors, as with pii:read (owner D-027). false: pii:read gate.
+  names_open: true
 
 privacy:
   pii_mode: full        # full | pseudonymized

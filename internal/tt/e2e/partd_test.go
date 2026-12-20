@@ -191,6 +191,7 @@ func TestDiscoveryPartD(t *testing.T) {
 
 	// The API serves the links, newest first seen first, paged; who each
 	// person is only with pii:read.
+	s.Cfg.API.NamesOpen = false // these checks cover the pii:read gate
 	srv := &ttapi.Server{Cfg: s.Cfg, DB: s.DB, Redis: s.Redis, Now: w.Clock}
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)

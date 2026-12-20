@@ -97,6 +97,7 @@ func TestAPI(t *testing.T) {
 	ctx := context.Background()
 	fresh := w.AddPost(accs[0], 5) // a commenter comments here again later
 	sc := newSched(s)
+	s.Cfg.API.NamesOpen = false // these checks cover the pii:read gate
 	srv := &ttapi.Server{Cfg: s.Cfg, DB: s.DB, Redis: s.Redis, Now: w.Clock,
 		Dispatch: &dispatch.Dispatcher{DB: s.DB, Jobs: s.Tracker, Producer: s.Producer}}
 	hs := httptest.NewServer(srv.Handler())

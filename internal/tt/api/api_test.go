@@ -56,7 +56,14 @@ type env struct {
 	ids  map[string]uuid.UUID
 }
 
+// newEnv serves with the pii:read gate on (api.names_open false), which
+// most tests check; newEnvWith changes the config.
 func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, func(c *config.Config) { c.API.NamesOpen = false })
+}
+
+func newEnvWith(t *testing.T, conf func(*config.Config)) *env {
 	t.Helper()
 	ctx := context.Background()
 	db, err := ttstore.Open(ctx, testenv.EmptyPostgres(t), 8)
@@ -76,6 +83,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	cfg.Privacy.AuthorHMACKey = secret
+	conf(cfg)
 	e := &env{t: t, db: db, keys: map[string]string{}, ids: map[string]uuid.UUID{}}
 	for name, scopes := range map[string][]string{
 		"reader": {ScopeDataRead},
@@ -238,6 +246,30 @@ func TestAuthAndScopes(t *testing.T) {
 	if _, _, err := CreateClient(context.Background(), e.db, "bad", []string{"pages:write"}, 0); err == nil {
 		t.Fatal("a key with an unknown scope was made")
 	}
+}
+
+// With api.names_open (the default; owner D-027), a client that reads data
+// sees names, bio, links, mentions and comment authors without pii:read;
+// a client that only writes still sees nothing.
+func TestNamesOpen(t *testing.T) {
+	e := newEnvWith(t, func(*config.Config) {})
+	var out struct {
+		Account map[string]any `json:"account"`
+	}
+	e.want(200, "reader", "GET", "/accounts/id:7001", nil, &out)
+	for _, f := range []string{"username", "nickname", "bio", "bio_link", "avatar_url"} {
+		if _, ok := out.Account[f]; !ok {
+			t.Errorf("%s hidden from a data:read client with names open: %v", f, out.Account)
+		}
+	}
+	e.want(200, "reader", "GET", "/accounts/id:7001/usernames", nil, nil)
+	key, _, err := CreateClient(context.Background(), e.db, "writer", []string{ScopeJobsWrite}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.keys["writer"] = key
+	e.want(403, "writer", "GET", "/accounts/id:7001/usernames", nil, nil)
+	e.want(403, "writer", "GET", "/accounts/id:7001", nil, nil)
 }
 
 // An account is found by id, secUid, its current or a former username, a

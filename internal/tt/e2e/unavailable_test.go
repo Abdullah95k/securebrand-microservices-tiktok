@@ -29,6 +29,7 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	a := accs[0]
 	refs := []string{"u:" + accs[0].Username, "u:" + accs[1].Username}
 	ctx := context.Background()
+	s.Cfg.API.NamesOpen = false // these checks cover the pii:read gate
 	srv := &ttapi.Server{Cfg: s.Cfg, DB: s.DB, Redis: s.Redis, Now: w.Clock}
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)

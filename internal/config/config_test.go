@@ -34,7 +34,8 @@ func TestLoadLayers(t *testing.T) {
 }
 
 // The author key must be a real secret in prod, and wherever authors are
-// pseudonymised outside dev: not empty, not the dev key, not short.
+// pseudonymised outside dev: not empty, not the dev key, not short. Prod
+// never pseudonymises (owner D-027).
 func TestValidate(t *testing.T) {
 	for name, tc := range map[string]struct {
 		env, mode, key string
@@ -44,6 +45,7 @@ func TestValidate(t *testing.T) {
 		"prod, empty key":          {"prod", "full", "", false},
 		"prod, short key":          {"prod", "full", "0123456789", false},
 		"prod, real key":           {"prod", "full", "0123456789abcdef0123456789abcdef", true},
+		"prod, pseudonymised":      {"prod", "pseudonymized", "0123456789abcdef0123456789abcdef", false},
 		"pilot, pseudonymised":     {"pilot", "pseudonymized", "dev-only-change-me", false},
 		"pilot, full names stored": {"pilot", "full", "dev-only-change-me", true},
 		"dev":                      {"dev", "pseudonymized", "dev-only-change-me", true},
