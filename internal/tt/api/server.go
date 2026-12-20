@@ -54,7 +54,7 @@ func (s *Server) Handler() http.Handler {
 	if s.ReadDB == nil {
 		s.ReadDB = s.DB
 	}
-	auth := &authenticator{db: s.DB, defaultRate: s.Cfg.API.DefaultRatePerMinute, cache: map[string]*Client{}}
+	auth := &authenticator{db: s.DB, defaultRate: s.Cfg.API.DefaultRatePerMinute, namesOpen: s.Cfg.API.NamesOpen, cache: map[string]*Client{}}
 	if s.Redis != nil {
 		auth.limiter = redis_rate.NewLimiter(s.Redis)
 	}

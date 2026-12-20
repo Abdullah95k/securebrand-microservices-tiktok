@@ -104,8 +104,11 @@ type authenticator struct {
 	db          *pgxpool.Pool
 	limiter     *redis_rate.Limiter
 	defaultRate int
-	mu          sync.Mutex
-	cache       map[string]*Client
+	// namesOpen grants pii:read to every client that reads data (owner
+	// D-027; config api.names_open).
+	namesOpen bool
+	mu        sync.Mutex
+	cache     map[string]*Client
 }
 
 var errUnauthorized = errors.New("missing or invalid API key")
@@ -130,6 +133,10 @@ func (a *authenticator) lookup(ctx context.Context, key string) (*Client, error)
 		c.RatePerMinute = a.defaultRate
 		if rate != nil {
 			c.RatePerMinute = *rate
+		}
+		if a.namesOpen && !slices.Contains(c.Scopes, ScopePIIRead) &&
+			(slices.Contains(c.Scopes, ScopeDataRead) || slices.Contains(c.Scopes, ScopeDiscoveryRead)) {
+			c.Scopes = append(c.Scopes, ScopePIIRead)
 		}
 		c.fetched = time.Now()
 		a.mu.Lock()

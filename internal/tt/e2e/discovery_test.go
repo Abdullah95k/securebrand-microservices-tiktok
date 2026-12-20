@@ -305,6 +305,7 @@ func TestEntryCheckAndDormantList(t *testing.T) {
 	}
 
 	// The API lists the dormant list, paged, with names only for pii:read.
+	s.Cfg.API.NamesOpen = false // these checks cover the pii:read gate
 	srv := &ttapi.Server{Cfg: s.Cfg, DB: s.DB, Redis: s.Redis, Now: w.Clock}
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)

@@ -1109,6 +1109,11 @@ type API struct {
 	// MaxRunningP0Jobs caps on-demand jobs running fleet-wide (0 = no cap).
 	MaxRunningP0Jobs     int `koanf:"max_running_p0_jobs"`
 	DefaultRatePerMinute int `koanf:"default_rate_per_minute"`
+	// NamesOpen shows people's identities (names, bio, links, comment
+	// authors, avatars) to every client that reads data (data:read or
+	// discovery:read), as if it held pii:read (owner D-027, 2026-12-20:
+	// real identities, not codes). Off restores the pii:read gate.
+	NamesOpen bool `koanf:"names_open"`
 }
 
 type Privacy struct {
@@ -1171,6 +1176,11 @@ func (c *Config) Validate() error {
 	case "full", "pseudonymized":
 	default:
 		errs = append(errs, fmt.Errorf("privacy.pii_mode %q must be full or pseudonymized", c.Privacy.PIIMode))
+	}
+	// Production publishes and shows real identities (owner D-027,
+	// 2026-12-20); pseudonymized mode stays for local tests only.
+	if c.Service.Env == "prod" && c.Privacy.PIIMode == "pseudonymized" {
+		errs = append(errs, errors.New("privacy.pii_mode pseudonymized is not allowed in prod: identities are collected and shown (owner D-027)"))
 	}
 	// Discovery finds people by their user ids and registers them by
 	// secUid, which pseudonymized mode does not keep (docs/tiktok/
