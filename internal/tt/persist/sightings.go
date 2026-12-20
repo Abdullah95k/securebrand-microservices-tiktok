@@ -142,7 +142,14 @@ const monitored = `(EXISTS (SELECT 1 FROM account_schedule s WHERE s.enabled AND
 	OR EXISTS (SELECT 1 FROM account_usernames u JOIN account_schedule s ON s.account_ref = 'u:' || lower(u.username)
 		WHERE u.user_id = d.via AND s.enabled))`
 
-// recordSightings appends sightings of monitored accounts.
+// topicPost is the condition that a commenter sighting is on a topic post
+// whose comments discovery reads (tt.topic_reads; owner D-027): its author
+// is not monitored, but its commenters are found as on monitored posts.
+const topicPost = `(d.how = 'commenter' AND d.post_id IS NOT NULL
+	AND EXISTS (SELECT 1 FROM topic_reads t WHERE t.post_id = d.post_id))`
+
+// recordSightings appends sightings of monitored accounts, and of
+// commenters on topic posts.
 func recordSightings(ctx context.Context, tx pgx.Tx, ss []sighting, got sightingCounts) error {
 	if len(ss) == 0 {
 		return nil
@@ -167,7 +174,7 @@ func recordSightings(ctx context.Context, tx pgx.Tx, ss []sighting, got sighting
 		FROM unnest($1::text[], $2::text[], $3::bigint[], $4::bigint[], $5::text[], $6::text[], $7::bigint[], $8::bigint[],
 			$9::timestamptz[], $10::boolean[], $11::bigint[])
 			AS d(how, found_in, via, user_id, sec_uid, username, post_id, comment_id, at, private, videos)
-		WHERE `+monitored+` RETURNING how`, how, in, via, uid, sec, user, post, comment, at, private, videos)
+		WHERE (`+monitored+` OR `+topicPost+`) RETURNING how`, how, in, via, uid, sec, user, post, comment, at, private, videos)
 	if err != nil {
 		return err
 	}

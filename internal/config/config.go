@@ -403,6 +403,8 @@ type Discovery struct {
 	// MaxNewPerDay caps accounts discovery adds a day, for testing; 0 is no
 	// cap (the owner's decision for production: the budget paces them).
 	MaxNewPerDay int `koanf:"max_new_per_day"`
+	// Topics reads the comments of topic posts (source topic).
+	Topics TopicReads `koanf:"topics"`
 	// AdmitLowRelevance also admits the accounts the Iraq score did not
 	// pass (state not_iraqi), after every qualified one: they are kept and
 	// monitored, crawled last (their score puts them in the last tiers;
@@ -608,12 +610,24 @@ type IraqScore struct {
 	Languages []string `koanf:"languages"`
 }
 
+// TopicReads reads, once each, the comments of the posts discovery found by
+// keyword search or hashtag (posts.discovered_via search or hashtag) with
+// at least MinComments comments, the most commented first: Batch posts a
+// tick, MaxRunning reads fleet-wide, in the backfill lane (owner D-027:
+// frequent commenters on tracked topics).
+type TopicReads struct {
+	Batch       int   `koanf:"batch"`
+	MaxRunning  int   `koanf:"max_running"`
+	MinComments int64 `koanf:"min_comments"`
+}
+
 // DiscoverySources are the ways discovery finds accounts (account_sources.how
 // beyond api and import).
 // xplat hands other platforms' accounts named in bios and captions to their
-// collectors, and handoff takes the accounts other collectors found for
-// TikTok (owner D-027).
-var DiscoverySources = []string{"mention", "reply", "commenter", "search", "hashtag", "sound", "feed", "related", "following", "follower", "repost", "xplat", "handoff"}
+// collectors, handoff takes the accounts other collectors found for TikTok,
+// and topic reads the comments of posts found by keyword search or hashtag
+// so their commenters are found (owner D-027).
+var DiscoverySources = []string{"mention", "reply", "commenter", "search", "hashtag", "sound", "feed", "related", "following", "follower", "repost", "xplat", "handoff", "topic"}
 
 // SourceOn says whether discovery runs source.
 func (d Discovery) SourceOn(source string) bool { return d.Enabled && d.Sources[source] }

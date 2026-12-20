@@ -157,6 +157,17 @@ func NewDiscover(jobID string, s *tkstaskv1.DiscoverScope) *tkstaskv1.Task {
 	})
 }
 
+// NewTopic creates the root task of a topic read: one post's comments and
+// replies, a post discovery found by keyword search or hashtag (owner
+// D-027), in the backfill lane, which the budget pauses.
+func NewTopic(jobID string, s *tkstaskv1.PostScope) *tkstaskv1.Task {
+	return Finalize(&tkstaskv1.Task{
+		JobId: jobID, Lane: tkstaskv1.Lane_LANE_P2, Kind: tkstaskv1.Kind_KIND_POST,
+		Mode: commonv1.CrawlMode_CRAWL_MODE_FULL, Scope: &tkstaskv1.Task_Post{Post: s},
+		Limits: &tkstaskv1.Limits{VideoPolicy: tkstaskv1.VideoPolicy_VIDEO_POLICY_NONE},
+	})
+}
+
 // NewPost creates a comments task for a post.
 func NewPost(parent *tkstaskv1.Task, mode commonv1.CrawlMode, s *tkstaskv1.PostScope) *tkstaskv1.Task {
 	return Finalize(&tkstaskv1.Task{

@@ -46,6 +46,10 @@ const (
 	// related, feed) and it names no account (docs/tiktok/discovery-plan.md
 	// §8).
 	KindDiscover = "discover"
+	// KindTopic reads one topic post's comments and replies (a post found
+	// by keyword search or hashtag; owner D-027): its root is a post task,
+	// it names no account (account_ref empty), and it moves no schedule.
+	KindTopic = "topic"
 )
 
 // Modes a job may ask for. auto reads a never-checked account in full (the
@@ -89,6 +93,8 @@ type Request struct {
 	// Discover is a discovery page read's scope (Kind KindDiscover); its
 	// source is the job's mode.
 	Discover *tkstaskv1.DiscoverScope
+	// Post is a topic read's scope (Kind KindTopic).
+	Post *tkstaskv1.PostScope
 }
 
 // Job is a job row.
@@ -248,8 +254,8 @@ func (d *Dispatcher) Create(ctx context.Context, r Request, maxRunning int) (*Jo
 	var acc *Account
 	var known bool
 	var err error
-	if r.Kind != KindDiscover {
-		// A discovery page read names no account.
+	if r.Kind != KindDiscover && r.Kind != KindTopic {
+		// A discovery page read names no account, a topic read a post.
 		if acc, known, err = Resolve(ctx, d.DB, r.AccountRef); err != nil {
 			return nil, false, err
 		}
@@ -269,6 +275,12 @@ func (d *Dispatcher) Create(ctx context.Context, r Request, maxRunning int) (*Jo
 		if r.Follows.Direction == ttv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWING {
 			mode = ModeFollowing
 		}
+	}
+	if r.Kind == KindTopic {
+		if r.Post == nil || r.Post.PostId == 0 {
+			return nil, false, errors.New("dispatch: topic job without its post")
+		}
+		mode = ModeFull
 	}
 	if r.Kind == KindDiscover {
 		if r.Discover == nil || r.Discover.Source == "" {
@@ -357,6 +369,9 @@ func (d *Dispatcher) Create(ctx context.Context, r Request, maxRunning int) (*Jo
 	}
 	if r.Kind == KindDiscover {
 		root = task.NewDiscover(id.String(), r.Discover)
+	}
+	if r.Kind == KindTopic {
+		root = task.NewTopic(id.String(), r.Post)
 	}
 	rec, err := d.Producer.Record(topics.Task(root.Kind, root.Lane), task.ScopeKey(root), root)
 	if err != nil {
