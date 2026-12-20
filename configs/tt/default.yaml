@@ -352,6 +352,11 @@ tt:
       batch: 20               # posts sent to be read per tick
       max_running: 20         # reads running fleet-wide (lane p2)
       min_comments: 5
+    # The platform's keyword list (owner D-027): a mounted file read with
+    # contracts.ParseKeywordLine, loaded when it changes; empty: none.
+    keywords_file: ""
+    # Read analysis's keyword variants and candidate scores.
+    analysis: false
     # Also admit accounts the Iraq score did not pass, after every qualified
     # one; they are crawled last (owner D-027).
     admit_low_relevance: false

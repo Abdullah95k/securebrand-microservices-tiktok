@@ -106,5 +106,6 @@ func Mentions(text, normalizedTerm string) bool {
 }
 
 // Languages are the keyword languages: English, Arabic, Sorani Kurdish
-// (Arabic script) and Kurmanji Kurdish (Latin script).
-var Languages = map[string]bool{"en": true, "ar": true, "ckb": true, "kmr": true}
+// (Arabic script), Kurmanji Kurdish (Latin script) and Arabizi (Arabic in
+// Latin letters, ar-Latn: analysis's variants; owner D-027).
+var Languages = map[string]bool{"en": true, "ar": true, "ckb": true, "kmr": true, "ar-Latn": true}

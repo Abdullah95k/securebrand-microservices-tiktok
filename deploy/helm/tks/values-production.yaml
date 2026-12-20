@@ -180,6 +180,11 @@ config:
       # Accounts the Iraq score did not pass are admitted too, after every
       # qualified one, and crawled last (owner D-027).
       admit_low_relevance: true
+      # The platform's keyword list (Secret keyword-list, mounted by
+      # keywordList below) and analysis's keyword variants and candidate
+      # scores (owner D-027).
+      keywords_file: /etc/tks-keywords/keywords.tsv
+      analysis: true
       # Discovered accounts are treated the same way as the owner's (owner
       # D-076, 2026-11-14): one that goes quiet stays monitored with the
       # lighter inactive checks, and those moved to the dormant list before
@@ -222,11 +227,12 @@ config:
         every: 6h
         reads: 3
     # Facebook links in monitored accounts' bios, sent once each to the
-    # Facebook collector (owner D-065, 2026-11-13). On (owner D-027); it
-    # sends nothing until the platform sets api_url (from fbs) and creates
-    # the Secret below.
+    # Facebook collector (owner D-065, 2026-11-13). Off since 2026-12-20:
+    # fbs reads its candidates from discovery.candidate.v1, which tks
+    # publishes (tt.discovery.sources.xplat), so this API route is not
+    # needed (the master).
     facebook_discovery:
-      enabled: true
+      enabled: false
       api_url: ""
       max_per_day: 200
     cost:
@@ -237,6 +243,12 @@ config:
       compute_usd_per_account_day: 0.0002
       storage_gb_month_usd: 0.10
       budget_per_account_usd: 0.0019
+
+# The platform's keyword list (owner D-027): Secret keyword-list, key
+# keywords.tsv, on the scheduler at /etc/tks-keywords/keywords.tsv.
+keywordList:
+  existingSecret: keyword-list
+  key: keywords.tsv
 
 # The Facebook collector's key (owner D-065): the platform creates this
 # Secret with a reviewed ops action.

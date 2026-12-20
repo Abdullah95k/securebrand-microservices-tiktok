@@ -20,6 +20,36 @@ import (
 type Matcher struct {
 	arabic []string
 	latin  []string
+	// ambiguous terms (analysis's variants that are also common words or
+	// other names) count only beside a term that is not ambiguous.
+	ambiguous map[string]bool
+}
+
+// WithAmbiguous marks terms as ambiguous: a text or tag set naming only
+// ambiguous terms matches nothing (contracts v1.4.0: match an ambiguous
+// variant only together with other evidence).
+func (m *Matcher) WithAmbiguous(terms []string) *Matcher {
+	if len(terms) == 0 {
+		return m
+	}
+	m.ambiguous = map[string]bool{}
+	for _, t := range terms {
+		m.ambiguous[t] = true
+	}
+	return m
+}
+
+// evidence drops hits that are all ambiguous.
+func (m *Matcher) evidence(hits []string) []string {
+	if len(m.ambiguous) == 0 {
+		return hits
+	}
+	for _, h := range hits {
+		if !m.ambiguous[h] {
+			return hits
+		}
+	}
+	return nil
 }
 
 // minLatinInTag is the shortest Latin term matched inside a hashtag.
@@ -61,7 +91,7 @@ func (m *Matcher) Match(text string) []string {
 		}
 	}
 	sort.Strings(out)
-	return out
+	return m.evidence(out)
 }
 
 // MatchTags returns the terms hashtags name, sorted.
@@ -93,7 +123,7 @@ func (m *Matcher) MatchTags(tags []string) []string {
 		out = append(out, t)
 	}
 	sort.Strings(out)
-	return out
+	return m.evidence(out)
 }
 
 // containsWord reports term in text with no letter or digit on either side.
@@ -166,26 +196,30 @@ func (k *Keywords) Matcher(ctx context.Context) (*Matcher, error) {
 	if k.m != nil && time.Since(k.loaded) < ttl {
 		return k.m, nil
 	}
-	rows, err := k.DB.Query(ctx, `SELECT normalized FROM discovery_keywords WHERE enabled`)
+	rows, err := k.DB.Query(ctx, `SELECT normalized, ambiguous FROM discovery_keywords WHERE enabled`)
 	if err != nil {
 		if k.m != nil {
 			return k.m, nil
 		}
 		return nil, err
 	}
-	var terms []string
+	var terms, ambiguous []string
 	for rows.Next() {
 		var t string
-		if err := rows.Scan(&t); err != nil {
+		var amb bool
+		if err := rows.Scan(&t, &amb); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		terms = append(terms, t)
+		if amb {
+			ambiguous = append(ambiguous, t)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	k.m, k.loaded = NewMatcher(terms), time.Now()
+	k.m, k.loaded = NewMatcher(terms).WithAmbiguous(ambiguous), time.Now()
 	return k.m, nil
 }

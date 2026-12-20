@@ -70,13 +70,14 @@ func (d *Discoverer) SeedTargets(ctx context.Context, sources []string, refresh 
 	now := d.now()
 	if on[SourceSearch] {
 		if _, err := d.DB.Exec(ctx, `INSERT INTO discovery_targets (source, key, name, origin, next_read_at)
-			SELECT 'search', k.id::text, k.term, 'keyword', $1 FROM discovery_keywords k WHERE k.enabled
+			SELECT 'search', k.id::text, k.term, 'keyword', $1 FROM discovery_keywords k WHERE k.enabled AND NOT k.ambiguous
 			ON CONFLICT (source, key) DO NOTHING`, now); err != nil {
 			return err
 		}
-		if _, err := d.DB.Exec(ctx, `UPDATE discovery_targets t SET enabled = k.enabled, name = k.term
+		// An ambiguous variant is never searched alone (contracts v1.4.0).
+		if _, err := d.DB.Exec(ctx, `UPDATE discovery_targets t SET enabled = k.enabled AND NOT k.ambiguous, name = k.term
 			FROM discovery_keywords k WHERE t.source = 'search' AND t.key = k.id::text
-			  AND (t.enabled IS DISTINCT FROM k.enabled OR t.name IS DISTINCT FROM k.term)`); err != nil {
+			  AND (t.enabled IS DISTINCT FROM (k.enabled AND NOT k.ambiguous) OR t.name IS DISTINCT FROM k.term)`); err != nil {
 			return err
 		}
 	}
@@ -157,7 +158,7 @@ func (d *Discoverer) seedReposts(ctx context.Context, now time.Time) error {
 func (d *Discoverer) seedKeywordTags(ctx context.Context, now time.Time) error {
 	tags := []string{}
 	if d.Cfg.TT.Discovery.Hashtags.Keywords {
-		rows, err := d.DB.Query(ctx, `SELECT term FROM discovery_keywords WHERE enabled`)
+		rows, err := d.DB.Query(ctx, `SELECT term FROM discovery_keywords WHERE enabled AND NOT ambiguous`)
 		if err != nil {
 			return err
 		}

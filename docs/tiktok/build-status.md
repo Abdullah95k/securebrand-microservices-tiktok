@@ -596,4 +596,11 @@ From the kickoff research (public sources only; details and citations in [`metho
   - The rest of B2 already existed: mentions and tags in captions and comments (TikTok writes duets and stitches as "#duet/#stitch with @x" mentions), commenters and replies on monitored posts, the sounds and hashtags monitored accounts use, reposts, followers and following.
   - Co-authors and people tagged in a video need a scrubbed recording of those fields first; no fixture has them.
   - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#commenters-on-topic-posts).
+- **2026-12-20 (M12 build session, for the master; owner D-027, contracts v1.5.0):** **the keyword list and analysis's inputs.**
+  - The scheduler loads Secret `keyword-list` (mounted at `/etc/tks-keywords/keywords.tsv`) with `contracts.ParseKeywordLine`.
+  - `analysis.keyword_variants.v1` variants become keywords (migration 00024; Arabizi as `ar-Latn`). Ambiguous ones are never searched and count only beside other evidence.
+  - `analysis.candidate_score.v1` orders entry checks.
+  - `tt.facebook_discovery` is off again: fbs reads `discovery.candidate.v1`.
+  - Co-authors, people tags and Iraq trending are marked TODO(D-027) in `internal/tt/parse/posts.go` and `internal/tt/stage/discover.go`, waiting for the platform's captures.
+  - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#the-keyword-list-and-analysiss-inputs).
 

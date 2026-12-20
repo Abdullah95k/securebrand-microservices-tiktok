@@ -145,6 +145,11 @@ envFrom:
   mountPath: {{ $root.Values.tlsFiles.mountPath }}
   readOnly: true
 {{- end }}
+{{- if and $root.Values.keywordList.existingSecret (eq .name "scheduler") }}
+- name: keyword-list
+  mountPath: {{ $root.Values.keywordList.mountPath }}
+  readOnly: true
+{{- end }}
 - name: tmp
   mountPath: /tmp
 {{- end -}}
@@ -167,6 +172,12 @@ envFrom:
 - name: tls-files
   secret:
     secretName: {{ $root.Values.tlsFiles.existingSecret }}
+{{- end }}
+{{- if and $root.Values.keywordList.existingSecret (eq .name "scheduler") }}
+- name: keyword-list
+  secret:
+    secretName: {{ $root.Values.keywordList.existingSecret }}
+    items: [{key: {{ $root.Values.keywordList.key }}, path: {{ $root.Values.keywordList.key }}}]
 {{- end }}
 - name: tmp
   {{- with .tmpMB }}

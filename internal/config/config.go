@@ -405,6 +405,14 @@ type Discovery struct {
 	MaxNewPerDay int `koanf:"max_new_per_day"`
 	// Topics reads the comments of topic posts (source topic).
 	Topics TopicReads `koanf:"topics"`
+	// KeywordsFile is the platform's keyword list (Secret keyword-list,
+	// "term<TAB>language[<TAB>group]"), loaded by the leader when it
+	// changes; empty: none.
+	KeywordsFile string `koanf:"keywords_file"`
+	// Analysis reads analysis.keyword_variants.v1 (variants become
+	// keywords) and analysis.candidate_score.v1 (entry checks are ordered by
+	// it); owner D-027.
+	Analysis bool `koanf:"analysis"`
 	// AdmitLowRelevance also admits the accounts the Iraq score did not
 	// pass (state not_iraqi), after every qualified one: they are kept and
 	// monitored, crawled last (their score puts them in the last tiers;
