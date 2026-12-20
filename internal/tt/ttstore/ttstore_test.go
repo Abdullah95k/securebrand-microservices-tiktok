@@ -26,7 +26,7 @@ var tables = []string{
 	"discovery_keywords", "account_sources", "account_labels", "account_blocks", "import_batches", "import_lines",
 	"operations", "client_params", "canary_runs", "post_status_changes", "discovery_candidates", "discovery_sightings",
 	"follows", "follow_lists", "content_state", "content_cursors", "post_subtitles", "discovery_targets", "leases", "reposts", "fb_candidates",
-	"xplat_found", "xplat_seen_on",
+	"xplat_found", "xplat_seen_on", "topic_reads",
 }
 
 func tablesIn(t *testing.T, db interface {
@@ -226,6 +226,7 @@ func TestSchemaHoldsData(t *testing.T) {
 	exec(`INSERT INTO xplat_found (target_platform, ref, url, source, user_id, first_seen_at, last_seen_at, changed_at)
 		VALUES ('ig', 'demo', 'instagram.com/demo', 'profile_link', 7, now(), now(), now())`)
 	exec(`INSERT INTO xplat_seen_on (target_platform, ref, user_id) VALUES ('ig', 'demo', 7)`)
+	exec(`INSERT INTO topic_reads (post_id, user_id, job_id) VALUES (7400000000000000001, 7, '00000000-0000-0000-0000-0000000000d1')`)
 	exec(`INSERT INTO account_sources (account_ref, how, via, first_at, last_at) VALUES ('u:handed', 'handoff', 'igs:ig', now(), now())`)
 	exec(`INSERT INTO discovery_sightings (how, found_in, via, user_id, post_id, seen_at) VALUES ('repost', 'repost', '7', 8, 7400000000000000001, now())`)
 	exec(`INSERT INTO content_state (id, content_hash, observed_at) VALUES ('post/tt:post:1', $1, now())`, key)

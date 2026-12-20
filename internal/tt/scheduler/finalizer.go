@@ -444,9 +444,10 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 				return fmt.Errorf("entry: %w", err)
 			}
 		}
-	case dispatch.KindFollows, dispatch.KindDiscover:
+	case dispatch.KindFollows, dispatch.KindDiscover, dispatch.KindTopic:
 		// A list or discovery page read moves no schedule either: its stage
-		// wrote the next read (tt.follow_lists, tt.discovery_targets).
+		// wrote the next read (tt.follow_lists, tt.discovery_targets); a
+		// topic post is read once (tt.topic_reads).
 	default:
 		if err := f.schedule(ctx, jid, final, mode, params, created, acc); err != nil {
 			return err
@@ -462,7 +463,8 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 		return err
 	}
 	metrics.Jobs.WithLabelValues(final, laneName).Inc()
-	if kind != dispatch.KindOnDemand && kind != dispatch.KindEntry && kind != dispatch.KindFollows && kind != dispatch.KindDiscover {
+	if kind != dispatch.KindOnDemand && kind != dispatch.KindEntry && kind != dispatch.KindFollows && kind != dispatch.KindDiscover &&
+		kind != dispatch.KindTopic {
 		metrics.Checks.WithLabelValues(checkKind(kind, mode), final, f.window(ctx, jid, kind, mode, created, now)).Inc()
 		if final != "cancelled" {
 			metrics.CheckDuration.WithLabelValues(checkKind(kind, mode)).Observe(now.Sub(created).Seconds())

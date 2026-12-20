@@ -123,3 +123,38 @@ func personOf(id int64) *ttv1.Person {
 	p.Username = ""
 	return p
 }
+
+// Commenters on a topic post (tt.topic_reads; owner D-027) are sighted as
+// commenters on a monitored post are, though its author is not monitored;
+// mentions there are not, nor commenters on other posts of the author.
+func TestTopicCommenters(t *testing.T) {
+	w := newWriter(t)
+	ctx := context.Background()
+	w.Sightings = func(h string) bool { return h == "commenter" || h == "mention" }
+	t0 := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	if _, err := ttstore.EnsurePartitions(ctx, w.DB, post(1, t0, 1, nil).CreatedAt.AsTime(), storeWindow); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Posts(ctx, []*ttv1.Post{post(1, t0, 1, nil), post(2, t0, 1, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.DB.Exec(ctx, `INSERT INTO topic_reads (post_id, user_id, job_id) VALUES (1, 7001, '00000000-0000-0000-0000-000000000001')`); err != nil {
+		t.Fatal(err)
+	}
+	c := comment(10, 0, t0, "hi", 9001)
+	c.TextRanges = []*ttv1.TextRange{{Type: "mention", Person: personOf(9002)}}
+	other := comment(20, 0, t0, "hey", 9003)
+	other.PostId = 2
+	if err := w.Comments(ctx, []*ttv1.Comment{c, other}); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]int64{
+		`how = 'commenter' AND user_id = 9001 AND post_id = 1`: 1,
+		`how = 'mention'`: 0,
+		`user_id = 9003`:  0,
+	} {
+		if n := one[int64](t, w.DB, `SELECT count(*) FROM discovery_sightings WHERE `+q); n != want {
+			t.Errorf("%s: %d, want %d", q, n, want)
+		}
+	}
+}

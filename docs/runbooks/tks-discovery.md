@@ -128,6 +128,17 @@ curl -s -H "Authorization: Bearer $KEY" "$TKS/v1/accounts/id:<user id>/follows?d
 
 `list` in the answer is the list's state (`ok`, `hidden`, `gone`, `refused` with `status_code`), when it was read, whether it was read to its end and why the last read stopped; `next_cursor` pages back. In SQL: `SELECT direction, state, last_stop, count(*) FROM tt.follow_lists GROUP BY 1, 2, 3`. Metrics: `tks_follow_pages_total{direction,result}`, `tks_follow_reads_total{direction,stop}` (crawler), `tks_follows_stored_total{direction,result}` (persister), `tks_follow_lists{direction,state}` and `tks_follow_lists_due{direction}` (leader). Many `result="refused"` or `"error"` pages mean TikTok changed the call or stopped serving it logged out: the canary does not check this call yet, so look at `tks_follow_pages_total` first. A `follow_lists_due` that keeps growing means `max_running`, `day_pages` or the budget hold the reads back.
 
+## Commenters on topic posts
+
+Owner D-027 (2026-12-20). Source `topic`, on in production.
+
+- **What is read:** the posts discovery found by keyword search or hashtag (`posts.discovered_via`), with at least `tt.discovery.topics.min_comments` comments. Each post's comments and replies are read once, the most commented first.
+- **How:** each read is a `topic` job, lane p2 (the budget pauses it). Its root is the post's comments task. There are at most `max_running` such jobs fleet-wide and `batch` new ones a tick.
+- **What it finds:** the commenters are sighted as commenters on a monitored account's post are (source `commenter`). They then take the usual entry check.
+- **Cost:** these reads add comment pages on the post lanes.
+
+In SQL: `SELECT count(*), max(started_at) FROM tt.topic_reads`, and `SELECT status, count(*) FROM tt.jobs WHERE kind = 'topic' GROUP BY 1`.
+
 ## Cross-platform hand-offs
 
 Owner D-027 (2026-12-20). Two sources, both on in production. tks never calls another platform: it only reads what TikTok already served.

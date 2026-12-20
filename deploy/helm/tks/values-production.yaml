@@ -208,9 +208,11 @@ config:
       # xplat and handoff (owner D-027, 2026-12-20): other platforms'
       # accounts named in bios and captions go to their collectors on
       # discovery.candidate.v1, and the accounts other collectors found for
-      # TikTok come in as the source "handoff".
+      # TikTok come in as the source "handoff". topic (owner D-027) reads
+      # the comments of posts found by search or hashtag, once each, for
+      # their commenters (tt.discovery.topics).
       sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: true, feed: true, repost: true,
-        xplat: true, handoff: true}
+        xplat: true, handoff: true, topic: true}
       search:
         tier: res_iq
         every: 24h

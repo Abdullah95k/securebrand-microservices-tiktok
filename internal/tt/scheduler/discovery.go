@@ -92,6 +92,9 @@ func (s *Discovery) Tick(ctx context.Context) error {
 	if err := s.pages(ctx); err != nil {
 		return err
 	}
+	if err := s.topics(ctx); err != nil {
+		return err
+	}
 	counts, err := discovery.Counts(ctx, s.D.DB)
 	if err != nil {
 		return err

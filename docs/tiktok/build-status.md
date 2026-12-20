@@ -590,4 +590,10 @@ From the kickoff research (public sources only; details and citations in [`metho
   - Search reads the keyword list (expanded variants are more rows; analysis can replace the list later).
   - Iraq trending pages (B4) are not built: no recording of TikTok's explore or trending calls exists, and this session makes no live request. A scrubbed capture is needed first. The hashtags and sounds monitored accounts use are already read.
   - The challenge-rate STOP stays the guard.
+- **2026-12-20 (M12 build session, for the master; owner D-027 (a) B2):** **commenters on topic posts.**
+  - New source `topic` (migration 00023, `tt.topic_reads`): posts found by keyword search or hashtag, with at least 5 comments, have their comments and replies read once each, most commented first. Each read is a new `topic` job kind: a post task as root, lane p2, no schedule moved, 20 at a time.
+  - Their commenters are sighted as `commenter`, as on monitored posts. On in production.
+  - The rest of B2 already existed: mentions and tags in captions and comments (TikTok writes duets and stitches as "#duet/#stitch with @x" mentions), commenters and replies on monitored posts, the sounds and hashtags monitored accounts use, reposts, followers and following.
+  - Co-authors and people tagged in a video need a scrubbed recording of those fields first; no fixture has them.
+  - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#commenters-on-topic-posts).
 

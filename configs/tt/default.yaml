@@ -345,6 +345,13 @@ tt:
     sources: {}
     # Accounts discovery adds a day, for testing; 0 = no cap (production).
     max_new_per_day: 0
+    # Source topic (owner D-027): the comments of posts found by keyword
+    # search or hashtag, read once each, the most commented first; their
+    # commenters are found as commenters on monitored posts are.
+    topics:
+      batch: 20               # posts sent to be read per tick
+      max_running: 20         # reads running fleet-wide (lane p2)
+      min_comments: 5
     # Also admit accounts the Iraq score did not pass, after every qualified
     # one; they are crawled last (owner D-027).
     admit_low_relevance: false
