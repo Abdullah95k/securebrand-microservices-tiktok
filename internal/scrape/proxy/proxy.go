@@ -261,6 +261,12 @@ func (p *Pool) Exits() map[string]metrics.ExitCounts {
 	return out
 }
 
+// Has reports whether tier is configured ("direct" always is).
+func (p *Pool) Has(tier string) bool {
+	_, ok := p.tiers[tier]
+	return ok
+}
+
 // Available reports whether tier has a bucket that is not cooling down.
 func (p *Pool) Available(tier string) bool {
 	t, ok := p.tiers[tier]

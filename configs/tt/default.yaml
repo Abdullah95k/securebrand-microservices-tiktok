@@ -348,6 +348,9 @@ tt:
     # Source topic (owner D-027): the comments of posts found by keyword
     # search or hashtag, read once each, the most commented first; their
     # commenters are found as commenters on monitored posts are.
+    # Discovery page reads running fleet-wide per tier, for the tiers
+    # search or feed name, e.g. {tablet_iq: 1} (owner D-096).
+    tier_max_running: {}
     topics:
       batch: 20               # posts sent to be read per tick
       max_running: 20         # reads running fleet-wide (lane p2)

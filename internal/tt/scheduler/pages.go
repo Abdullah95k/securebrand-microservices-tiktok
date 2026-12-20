@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,7 +60,7 @@ func (s *Discovery) pages(ctx context.Context) error {
 			return err
 		}
 		if len(boot) > 0 {
-			targets, err := s.D.ClaimTargets(ctx, sources, n)
+			targets, err := s.claimCapped(ctx, sources, n)
 			if err != nil {
 				return err
 			}
@@ -153,4 +154,73 @@ func (s *Discovery) startTarget(ctx context.Context, t discovery.DueTarget, boot
 		return s.D.TargetUnclaim(ctx, t.Source, t.Key)
 	}
 	return nil
+}
+
+// tierSources are the part C sources that read on tier (search and feed
+// name theirs; the others use the list class's routing).
+func tierSources(cfg config.Discovery, tier string) []string {
+	var out []string
+	if cfg.Search.Tier == tier {
+		out = append(out, discovery.SourceSearch)
+	}
+	if cfg.Feed.Tier == tier {
+		out = append(out, discovery.SourceFeed)
+	}
+	return out
+}
+
+// claimCapped claims up to n due targets of sources, holding the sources
+// of each tier in tt.discovery.tier_max_running to that many reads running
+// fleet-wide (owner D-096: the tablet in Iraq, one mobile line).
+func (s *Discovery) claimCapped(ctx context.Context, sources []string, n int) ([]discovery.DueTarget, error) {
+	cfg := s.D.Cfg.TT.Discovery
+	if len(cfg.TierMaxRunning) == 0 {
+		return s.D.ClaimTargets(ctx, sources, n)
+	}
+	free := slices.Clone(sources)
+	var capped []struct {
+		sources []string
+		room    int
+	}
+	for tier, max := range cfg.TierMaxRunning {
+		ts := tierSources(cfg, tier)
+		var on []string
+		for _, src := range ts {
+			if slices.Contains(sources, src) {
+				on = append(on, src)
+			}
+		}
+		if len(on) == 0 || max <= 0 {
+			continue
+		}
+		free = slices.DeleteFunc(free, func(src string) bool { return slices.Contains(on, src) })
+		var running int
+		if err := s.D.DB.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = 'discover' AND mode = ANY($1)
+			AND status IN ('running', 'finalizing', 'cancelling')`, on).Scan(&running); err != nil {
+			return nil, err
+		}
+		capped = append(capped, struct {
+			sources []string
+			room    int
+		}{on, max - running})
+	}
+	var out []discovery.DueTarget
+	for _, c := range capped {
+		if c.room <= 0 || len(out) >= n {
+			continue
+		}
+		ts, err := s.D.ClaimTargets(ctx, c.sources, min(c.room, n-len(out)))
+		if err != nil {
+			return out, err
+		}
+		out = append(out, ts...)
+	}
+	if left := n - len(out); left > 0 && len(free) > 0 {
+		ts, err := s.D.ClaimTargets(ctx, free, left)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, ts...)
+	}
+	return out, nil
 }

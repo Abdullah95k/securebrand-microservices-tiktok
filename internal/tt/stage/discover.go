@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
@@ -79,6 +80,9 @@ type discoverOp struct {
 // The platform session captures them from an Iraq exit once the new
 // server is up; add the source here from that capture, signed through
 // tks-signer like the others, never from a guess.
+// tierAbsentLogged holds the tiers whose absence was logged.
+var tierAbsentLogged sync.Map
+
 var discoverOps = map[string]discoverOp{
 	DiscoverSearch:  {searchQuery, ttv1.DiscoveredVia_DISCOVERED_VIA_SEARCH, true},
 	DiscoverHashtag: {challengeListQuery, ttv1.DiscoveredVia_DISCOVERED_VIA_HASHTAG, true},
@@ -126,7 +130,7 @@ func (s *DiscoverStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	if !d.Cfg.TT.Discovery.SourceOn(sc.Source) {
 		// Switched off since the task was planned (a queued task or a
 		// retry): it is dropped, not run (the 2026-11-07 STOP: search and
-		// feed on res_iq).
+		// feed on the residential tier, since retired).
 		metrics.DiscoverPages.WithLabelValues(sc.Source, "source_off").Inc()
 		return done(map[string]int64{"source_off": 1})
 	}
@@ -139,6 +143,16 @@ func (s *DiscoverStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	}
 	if sc.BootUsername == "" {
 		return Outcome{Result: Fail, Reason: "discover task without an account to bootstrap on"}
+	}
+	if sc.Tier != "" && d.Proxies != nil && !d.Proxies.Has(sc.Tier) {
+		// The tier is not in the proxies file yet (owner D-096: the tablet
+		// in Iraq is added once it is set up): the read waits for the
+		// target's next turn, logged once per tier, counted each time.
+		metrics.DiscoverPages.WithLabelValues(sc.Source, "tier_absent").Inc()
+		if _, seen := tierAbsentLogged.LoadOrStore(sc.Tier, true); !seen {
+			slog.Info("discover: tier not configured; its reads wait", "tier", sc.Tier, "source", sc.Source)
+		}
+		return done(map[string]int64{"tier_absent": 1})
 	}
 	var id *session.Identity
 	var err error

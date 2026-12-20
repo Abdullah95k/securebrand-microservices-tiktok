@@ -194,8 +194,11 @@ fb:
       # page load pauses them all.
       gateways: false
     # Live identities per pod for the tiers named (default: the crawler's
-    # own cap), e.g. {res_iq: 2}: their tasks reuse a few warm identities.
+    # own cap), e.g. {tablet_iq: 1}: their tasks reuse a few warm identities.
     max_identities: {}
+    # Requests a second per identity for the tiers named (burst 1), e.g.
+    # {tablet_iq: 0.2} for one mobile line; others use tt.identity_rps.
+    identity_rps: {}
   # Circuit breaker per (query, doc_id): when responses keep failing to parse
   # (schema drift) or the doc_id is rejected, stop sending that query (tasks
   # retry later) instead of spending requests until a registry or parser

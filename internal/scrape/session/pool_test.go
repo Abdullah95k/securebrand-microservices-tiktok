@@ -618,7 +618,8 @@ func TestTierMax(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool, err := NewPool(PoolConfig{BaseURL: "https://www.tiktok.com", Profile: "chrome_146", IdentityRPS: 1, IdentityBurst: 1,
-		MaxRequestsMin: 1000, MaxRequestsMax: 1001, MaxPerTier: 8, TierMax: map[string]int{"res": 1}}, proxies,
+		MaxRequestsMin: 1000, MaxRequestsMax: 1001, MaxPerTier: 8, TierMax: map[string]int{"res": 1},
+		TierRPS: map[string]float64{"res": 0.2}}, proxies,
 		fps, func(transport.Options) (transport.Doer, error) { return transport.NewStd(time.Second), nil })
 	if err != nil {
 		t.Fatal(err)
@@ -639,5 +640,11 @@ func TestTierMax(t *testing.T) {
 	}
 	if d, err := pool.Acquire(ctx, "direct"); err != nil || d == nil {
 		t.Fatalf("another tier keeps the pool's cap: %v", err)
+	}
+	if r, b := pool.rateFor("res"); r != 0.2 || b != 1 {
+		t.Errorf("res rate %v burst %d", r, b)
+	}
+	if r, b := pool.rateFor("direct"); r != 1 || b != 1 {
+		t.Errorf("direct keeps the pool's rate: %v %d", r, b)
 	}
 }
