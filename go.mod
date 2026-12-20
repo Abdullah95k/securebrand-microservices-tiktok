@@ -3,7 +3,7 @@ module github.com/abdullah95k/securebrand-microservices-tiktok
 go 1.27.4
 
 require (
-	github.com/abdullah95k/securebrand-contracts v1.5.0
+	github.com/abdullah95k/securebrand-contracts v1.7.0
 	github.com/alicebob/miniredis/v2 v2.40.0
 	github.com/bogdanfinn/fhttp v0.7.3
 	github.com/bogdanfinn/tls-client v1.18.0

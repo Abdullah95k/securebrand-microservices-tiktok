@@ -180,7 +180,8 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 		inbox := &discovery.AnalysisInbox{DB: db}
 		loops = append(loops, func(ctx context.Context) error {
 			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: "tks-tt-analysis",
-				Topics:      []string{discovery.TopicKeywordVariants, discovery.TopicCandidateScore},
+				Topics: []string{discovery.TopicKeywordVariants, discovery.TopicCandidateScore,
+					discovery.TopicDiscoveredKeywords},
 				MaxInflight: 8, MaxInflightPerPartition: 1}, inbox.Handle)
 			if err != nil {
 				return err

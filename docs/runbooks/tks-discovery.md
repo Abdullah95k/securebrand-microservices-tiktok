@@ -151,6 +151,12 @@ Owner D-027 (2026-12-20); contracts v1.3.0 to v1.5.0. All three are on in produc
   - Each keyword's variants become keywords of their own: source `analysis`, `variant_of` the keyword's ID. Arabizi is language `ar-Latn`.
   - A newer version replaces the set, an older one is ignored, and a tombstone drops it.
   - An **ambiguous** variant is never searched or made a hashtag target. In captions and bios it counts only beside a keyword that is not ambiguous.
+- **Discovered keywords** (`analysis.discovered_keywords.v1`, same group; owner D-094):
+  - **What they are:** extra search terms analysis finds next to tracked brands.
+  - **How they are stored:** each becomes a keyword of source `discovered`, with `variant_of` set to its keyword ID and its score as `confidence`. They are trusted less than the list: a spelling the owner, the file or a variant already holds stays as it is.
+  - **Order:** the best score is searched first, within an hour after the list's terms.
+  - **Expiry:** past `expires_at` a term is turned off (pinned terms never expire), and a newer record turns it back on.
+  - **Removal:** a tombstone removes the term and stops its search. Ambiguous terms are handled as variants are.
 - **Candidate scores** (`analysis.candidate_score.v1`): a TikTok candidate's score (`discovery_candidates.analysis_score`) orders the entry checks, ahead of the Iraq score. Nothing is dropped for a low score.
 
 In SQL: `SELECT source, language, ambiguous, count(*) FROM tt.discovery_keywords GROUP BY 1, 2, 3`, and `SELECT analysis_band, count(*) FROM tt.discovery_candidates GROUP BY 1`.
