@@ -242,6 +242,10 @@ type Content struct {
 	// Production applies the contract's production checks to every event
 	// before it leaves (reserved platforms, test-only values).
 	Production bool `koanf:"production"`
+	// Follows publishes the follow links the persister writes on
+	// content.follow.v1 (contracts v1.12.0; owner D-101, signal 11), beside
+	// tt.follow.v1. Off until the platform has made the topic.
+	Follows bool `koanf:"follows"`
 	// Media is the contract's media hand-off (M15b): content.media.ready.v1
 	// beside tt.media.ready.v1.
 	Media ContentMedia `koanf:"media"`

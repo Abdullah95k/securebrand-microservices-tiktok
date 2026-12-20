@@ -124,6 +124,10 @@ func TestFollowersReads(t *testing.T) {
 	if st.Counters["follow_pages"] != 3 || st.Counters["follow_stop_end"] != 1 {
 		t.Fatalf("second read: counters %v", st.Counters)
 	}
+	// T41's probe counters: new people only above the known ones.
+	if st.Counters["head_known_pages"] < 1 || st.Counters["head_new_after_known"] != 0 {
+		t.Errorf("second read: order counters %v", st.Counters)
+	}
 	seen := map[int64]bool{}
 	for _, f := range fs {
 		seen[f.Person.GetUserId()] = true

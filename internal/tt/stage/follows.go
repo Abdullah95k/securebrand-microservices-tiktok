@@ -260,6 +260,15 @@ func (s *FollowsStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 			} else {
 				st.Stuck = 0
 			}
+			// T41: on a list served newest first, a re-read finds new
+			// people only above the known ones; a page with new people
+			// below a page with known ones says the order is otherwise.
+			if known < len(ids) && c["head_known_pages"] > 0 {
+				c["head_new_after_known"]++
+			}
+			if known > 0 {
+				c["head_known_pages"]++
+			}
 			switch {
 			case !res.HasMore:
 				// Read from the top to the end: the whole list.
@@ -296,6 +305,7 @@ func (s *FollowsStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		}
 		metrics.FollowReads.WithLabelValues(dir, r.stop).Inc()
 		c["follow_stop_"+r.stop] = 1
+		logFollowRead(dir, sc.ReadBefore, r, int64(sc.PagesSeen)+int64(st.Pages), c)
 		return done(c)
 	}
 	// Yield: continue the read in a new segment.
@@ -308,6 +318,27 @@ func (s *FollowsStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	ns.DeepCursor, ns.DeepDone = r.deep, r.deepDone
 	metrics.TaskYields.WithLabelValues("follows").Inc()
 	return Outcome{Result: Continue, Next: next, Counters: c}
+}
+
+// logFollowRead logs a finished read in counts only (the T41 probe: how
+// deep a logged-out list goes, and whether it is served newest first):
+// never an account or a person. order is "newest_first" when a re-read
+// found no new people below known ones, "other" when it did, and
+// "unknown" on a list's first read.
+func logFollowRead(dir string, readBefore bool, r listRead, pages int64, c map[string]int64) {
+	order := "unknown"
+	if readBefore && c["head_known_pages"] > 0 {
+		order = "newest_first"
+		if c["head_new_after_known"] > 0 {
+			order = "other"
+		}
+	}
+	var total int64 = -1
+	if r.total != nil {
+		total = *r.total
+	}
+	slog.Info("follows: list read", "direction", dir, "stop", r.stop, "pages", pages, "people", c["follows"],
+		"list_total", total, "deep_done", r.deepDone, "order", order, "new_after_known_pages", c["head_new_after_known"])
 }
 
 func (s *FollowsStage) pause() time.Duration {
