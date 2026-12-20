@@ -168,6 +168,13 @@ func TestDiscoverSearch(t *testing.T) {
 	if st.Counters["requests"] != 0 || st.Counters["tasks_failed"] != 1 {
 		t.Fatalf("search without a tier: counters %v", st.Counters)
 	}
+	// A tier the proxies file does not hold yet (owner D-096: the tablet in
+	// Iraq before it is set up): no request, the read ends waiting.
+	st = discover(t, h, "search-3", &tkstaskv1.DiscoverScope{Source: DiscoverSearch, Key: "9", Name: "baghdad", MaxPages: 5,
+		Tier: "tablet_iq", BootUsername: boot.Username})
+	if st.Counters["requests"] != 0 || st.Counters["tier_absent"] != 1 || st.Counters["tasks_failed"] != 0 {
+		t.Fatalf("search on an absent tier: counters %v", st.Counters)
+	}
 }
 
 // A post's related posts are one page, read once (no next read); the feed

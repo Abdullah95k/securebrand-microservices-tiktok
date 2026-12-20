@@ -34,6 +34,9 @@ type PoolConfig struct {
 	// TierMax overrides MaxPerTier for the tiers it names (a positive
 	// count; config proxy.max_identities).
 	TierMax map[string]int
+	// TierRPS overrides IdentityRPS for the tiers it names, with a burst of
+	// 1 (config proxy.identity_rps): a single mobile line is paced gently.
+	TierRPS map[string]float64
 	// Store, when set, keeps sessions across a restart (Save, Resume).
 	Store Store
 	// PacedWait is how long Acquire waits for an identity of the tier to be
@@ -201,6 +204,14 @@ func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) 
 	}
 }
 
+// rateFor is tier's request rate and burst per identity.
+func (p *Pool) rateFor(tier string) (float64, int) {
+	if r := p.cfg.TierRPS[tier]; r > 0 {
+		return r, 1
+	}
+	return p.cfg.IdentityRPS, p.cfg.IdentityBurst
+}
+
 // maxFor is tier's cap on live identities.
 func (p *Pool) maxFor(tier string) int {
 	if n := p.cfg.TierMax[tier]; n > 0 {
@@ -244,7 +255,8 @@ func (p *Pool) create(tier string) (*Identity, error) {
 		return nil, err
 	}
 	maxReq := randRange(p.cfg.MaxRequestsMin, p.cfg.MaxRequestsMax)
-	id := newIdentity(newID(), ep, fp, d, p.base, p.cfg.IdentityRPS, p.cfg.IdentityBurst, maxReq)
+	rps, burst := p.rateFor(tier)
+	id := newIdentity(newID(), ep, fp, d, p.base, rps, burst, maxReq)
 	id.reserved = true // proxies.Next reserved its first page load
 	id.observe = p.observer(ep)
 	return id, nil
@@ -442,7 +454,8 @@ func (p *Pool) rebuild(s Saved) *Identity {
 	for name, v := range s.Cookies {
 		d.SetCookie(p.base, name, v)
 	}
-	id := newIdentity(s.ID, ep, fp, d, p.base, p.cfg.IdentityRPS, p.cfg.IdentityBurst, s.MaxRequests)
+	rps, burst := p.rateFor(s.Tier)
+	id := newIdentity(s.ID, ep, fp, d, p.base, rps, burst, s.MaxRequests)
 	id.tokens, id.bootstrapped = s.Tokens, s.Bootstrapped
 	id.sessionID, id.requests = s.SessionID, s.Requests
 	id.req.Store(s.Req)
