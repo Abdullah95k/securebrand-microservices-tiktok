@@ -74,6 +74,11 @@ type discoverOp struct {
 	paged bool
 }
 
+// TODO(D-027): Iraq trending (TikTok's explore and trending hashtags and
+// sounds) is not read: no scrubbed recording of those calls exists yet.
+// The platform session captures them from an Iraq exit once the new
+// server is up; add the source here from that capture, signed through
+// tks-signer like the others, never from a guess.
 var discoverOps = map[string]discoverOp{
 	DiscoverSearch:  {searchQuery, ttv1.DiscoveredVia_DISCOVERED_VIA_SEARCH, true},
 	DiscoverHashtag: {challengeListQuery, ttv1.DiscoveredVia_DISCOVERED_VIA_HASHTAG, true},

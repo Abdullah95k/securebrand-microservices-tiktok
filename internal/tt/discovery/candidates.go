@@ -482,8 +482,9 @@ func (d *Discoverer) rescore(ctx context.Context, tx pgx.Tx, ref string) (string
 }
 
 // Claim takes up to n pending candidates for their entry checks, the most
-// promising first (the highest score, then the most often found, then the
-// oldest), and marks them checking. Unclaim puts one back when its job
+// promising first (analysis's score, analysis.candidate_score.v1; then the
+// Iraq score, then the most often found, then the oldest), and marks them
+// checking. Unclaim puts one back when its job
 // could not be made.
 func (d *Discoverer) Claim(ctx context.Context, n int) ([]Claimed, error) {
 	if n <= 0 {
@@ -491,7 +492,8 @@ func (d *Discoverer) Claim(ctx context.Context, n int) ([]Claimed, error) {
 	}
 	rows, err := d.DB.Query(ctx, `UPDATE discovery_candidates c SET state = 'checking', queued_at = $2, updated_at = now()
 		FROM (SELECT account_ref FROM discovery_candidates WHERE state = 'pending'
-			ORDER BY score DESC NULLS LAST, seen DESC, first_seen_at, account_ref LIMIT $1 FOR UPDATE SKIP LOCKED) p
+			ORDER BY analysis_score DESC NULLS LAST, score DESC NULLS LAST, seen DESC, first_seen_at, account_ref
+			LIMIT $1 FOR UPDATE SKIP LOCKED) p
 		WHERE c.account_ref = p.account_ref RETURNING c.account_ref, coalesce(c.user_id, 0), coalesce(c.username, '')`, n, d.now())
 	if err != nil {
 		return nil, err

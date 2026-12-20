@@ -139,6 +139,22 @@ Owner D-027 (2026-12-20). Source `topic`, on in production.
 
 In SQL: `SELECT count(*), max(started_at) FROM tt.topic_reads`, and `SELECT status, count(*) FROM tt.jobs WHERE kind = 'topic' GROUP BY 1`.
 
+## The keyword list and analysis's inputs
+
+Owner D-027 (2026-12-20); contracts v1.3.0 to v1.5.0. All three are on in production.
+
+- **The keyword list:**
+  - **Where it lives:** Secret `keyword-list`, key `keywords.tsv`, with one `term<TAB>language[<TAB>group]` per line.
+  - **How it is loaded:** it is mounted on the scheduler at `/etc/tks-keywords/keywords.tsv` (chart `keywordList`, `tt.discovery.keywords_file`). The leader loads it when it changes, reading each line with `contracts.ParseKeywordLine`, so the keyword IDs match every service's.
+  - **Effect:** new terms are added enabled. A term already listed takes the file's group and keeps its on/off state. Languages tks does not search in are skipped.
+- **Variants** (`analysis.keyword_variants.v1`, consumer group `tks-tt-analysis`):
+  - Each keyword's variants become keywords of their own: source `analysis`, `variant_of` the keyword's ID. Arabizi is language `ar-Latn`.
+  - A newer version replaces the set, an older one is ignored, and a tombstone drops it.
+  - An **ambiguous** variant is never searched or made a hashtag target. In captions and bios it counts only beside a keyword that is not ambiguous.
+- **Candidate scores** (`analysis.candidate_score.v1`): a TikTok candidate's score (`discovery_candidates.analysis_score`) orders the entry checks, ahead of the Iraq score. Nothing is dropped for a low score.
+
+In SQL: `SELECT source, language, ambiguous, count(*) FROM tt.discovery_keywords GROUP BY 1, 2, 3`, and `SELECT analysis_band, count(*) FROM tt.discovery_candidates GROUP BY 1`.
+
 ## Cross-platform hand-offs
 
 Owner D-027 (2026-12-20). Two sources, both on in production. tks never calls another platform: it only reads what TikTok already served.

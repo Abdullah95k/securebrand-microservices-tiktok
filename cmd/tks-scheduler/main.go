@@ -169,6 +169,25 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			return c.Run(ctx)
 		})
 	}
+	if dc := cfg.TT.Discovery; dc.Enabled && dc.KeywordsFile != "" {
+		// The platform's keyword list (owner D-027).
+		kf := &discovery.KeywordFileLoader{DB: db, Path: dc.KeywordsFile}
+		loops = append(loops, func(ctx context.Context) error { return sharedsched.Every(ctx, "keyword-file", time.Minute, kf.Tick) })
+	}
+	if dc := cfg.TT.Discovery; dc.Enabled && dc.Analysis {
+		// Analysis's keyword variants and candidate scores (owner D-027),
+		// read by the leader alone.
+		inbox := &discovery.AnalysisInbox{DB: db}
+		loops = append(loops, func(ctx context.Context) error {
+			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: "tks-tt-analysis",
+				Topics:      []string{discovery.TopicKeywordVariants, discovery.TopicCandidateScore},
+				MaxInflight: 8, MaxInflightPerPartition: 1}, inbox.Handle)
+			if err != nil {
+				return err
+			}
+			return c.Run(ctx)
+		})
+	}
 	if cfg.Scheduler.Score.Enabled {
 		// The account score and tiers (owner D-027).
 		scorer := &scheduler.Scorer{DB: db, Cfg: cfg}

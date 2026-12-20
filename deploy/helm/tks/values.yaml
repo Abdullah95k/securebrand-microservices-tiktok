@@ -130,6 +130,15 @@ tlsFiles:
   existingSecret: ""
   mountPath: /etc/tks-tls
 
+# The platform's keyword list (owner D-027): a Secret holding key
+# ("term<TAB>language[<TAB>group]" per line), mounted read-only at
+# mountPath on the scheduler only; point config.tt.discovery.keywords_file
+# at <mountPath>/<key>. Empty existingSecret: not mounted.
+keywordList:
+  existingSecret: ""
+  key: keywords.tsv
+  mountPath: /etc/tks-keywords
+
 # The pods' scratch volume (/tmp, an emptyDir) is capped: past it the
 # kubelet evicts the pod, and TksScratchNearLimit warns at 80 %. The
 # signer's Chromium profiles are the largest user (components.signer

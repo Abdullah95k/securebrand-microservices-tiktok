@@ -189,6 +189,12 @@ func post(it gjson.Result, via ttv1.DiscoveredVia, o Options, rep *Report, dropp
 	p.Labels = labels(it)
 	p.Title = it.Get("imagePost.title").String()
 	p.Hashtags, p.TextRanges = textExtra(it, o, dropped)
+	// TODO(D-027): co-authors and people tagged in a video (sources
+	// coauthor and tag, the contract's SOURCE_COAUTHOR and SOURCE_TAG). No
+	// scrubbed recording shows TikTok's fields for them yet; the platform
+	// session captures one post of each from an Iraq exit once the new
+	// server is up. Add candidate paths here from that capture, never from
+	// a guess.
 	st, st2 := it.Get("stats"), it.Get("statsV2")
 	if !st.Exists() && !st2.Exists() {
 		rep.AddMissing("item.stats")
