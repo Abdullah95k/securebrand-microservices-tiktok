@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,7 +36,9 @@ type FileResult struct {
 // enabled state. Languages tks does not search in are skipped.
 func LoadKeywordFile(ctx context.Context, db DB, path string) (FileResult, error) {
 	var res FileResult
-	f, err := os.Open(path)
+	// The path is the deployment's own setting (tt.discovery.keywords_file),
+	// never a request's.
+	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return res, err
 	}
