@@ -583,4 +583,11 @@ From the kickoff research (public sources only; details and citations in [`metho
   - `tt.discovery.admit_low_relevance` admits accounts the Iraq score did not pass, after every qualified one.
   - Both are on in `values-production.yaml`. The Iraq filter (B5: location, +964, dialect and places in `Candidate.relevance`) already existed.
   - Runbook: [`tks-operations.md`](../runbooks/tks-operations.md#account-score-and-tiers).
+- **2026-12-20 (M12 build session, for the master; owner D-027 (a) B3–B4):** **search and the feed back on, with the 2026-11-07 STOP's cause fixed.**
+  - `proxy.page_loads.gateways` gates each gateway tier as one exit. A pod starts at most one new `res_iq` identity per 20 min, and a checkpoint on any of its page loads pauses new ones for 30 min, doubling to 4 h.
+  - `proxy.max_identities: {res_iq: 2}` keeps a pod's `res_iq` identities few and warm, so search and feed tasks reuse them instead of bootstrapping one each.
+  - The signer still finds gateway sessions by session id (a new `Endpoint.Gate`, not `Exit`).
+  - Search reads the keyword list (expanded variants are more rows; analysis can replace the list later).
+  - Iraq trending pages (B4) are not built: no recording of TikTok's explore or trending calls exists, and this session makes no live request. A scrubbed capture is needed first. The hashtags and sounds monitored accounts use are already read.
+  - The challenge-rate STOP stays the guard.
 

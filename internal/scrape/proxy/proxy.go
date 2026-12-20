@@ -33,8 +33,22 @@ type Endpoint struct {
 	// static endpoint, or a gateway and country. Breakers work per bucket.
 	Bucket string
 	// Exit names one static exit (tier|host:port) for its page-load gate;
-	// empty for gateways and direct egress, which are not gated.
+	// empty for gateways and direct egress.
 	Exit string
+	// Gate is the page-load gate a gateway's sessions share
+	// ("<tier>|gateway") when proxy.page_loads.gateways is on: a gateway
+	// gives each new session a new exit, so the tier as a whole is paced
+	// and backs off after a walled page load (owner D-027, the 2026-11-07
+	// STOP's fix). Empty otherwise.
+	Gate string
+}
+
+// gateKey is the page-load gate ep's page loads go through ("" for none).
+func (e Endpoint) gateKey() string {
+	if e.Exit != "" {
+		return e.Exit
+	}
+	return e.Gate
 }
 
 // Redacted returns the URL without credentials, for logs.
@@ -102,7 +116,12 @@ func New(cfg config.Proxy) (*Pool, error) {
 			if u, err := url.Parse(t.Gateway); err != nil || u.Scheme == "" || u.Hostname() == "" {
 				return nil, fmt.Errorf("proxy: tier %s needs a gateway URL like http://host:port", t.Name)
 			}
-			p.tiers[t.Name] = &gateway{cfg: t}
+			g := &gateway{cfg: t}
+			if cfg.PageLoads.Gateways {
+				g.gate = t.Name + "|gateway"
+				p.pages.gate(g.gate)
+			}
+			p.tiers[t.Name] = g
 		case "direct", "":
 			if t.Kind == "" && (len(t.Endpoints) > 0 || t.Gateway != "") {
 				// Without a kind, proxies would be ignored and traffic would
@@ -163,7 +182,7 @@ func (p *Pool) Next(tier string) (Endpoint, error) {
 		if p.breakers.IsOpen(e.Bucket) {
 			return false
 		}
-		ok, why, restore := p.pages.take(e.Exit)
+		ok, why, restore := p.pages.take(e.gateKey())
 		if !ok {
 			paced, backoff = paced || why == "paced", backoff || why == "backoff"
 			return false
@@ -201,10 +220,10 @@ func (p *Pool) TakePageLoad(ep Endpoint) bool {
 // PageLoad is TakePageLoad that also says why not: "paced" (the interval)
 // or "backoff" (after a walled page load). It implements session.PageGate.
 func (p *Pool) PageLoad(ep Endpoint) (bool, string) {
-	if ep.Exit == "" {
+	if ep.gateKey() == "" {
 		return true, ""
 	}
-	ok, why, _ := p.pages.take(ep.Exit)
+	ok, why, _ := p.pages.take(ep.gateKey())
 	if !ok {
 		deferred(ep.Tier, why)
 	}
@@ -214,7 +233,7 @@ func (p *Pool) PageLoad(ep Endpoint) (bool, string) {
 // CanLoadPage reports whether ep's exit may load a page now: its gate
 // neither paces nor backs off. It takes nothing (PageLoad does).
 func (p *Pool) CanLoadPage(ep Endpoint) bool {
-	return ep.Exit == "" || p.pages.ready(ep.Exit)
+	return ep.gateKey() == "" || p.pages.ready(ep.gateKey())
 }
 
 // Exits counts each proxied tier's exit groups (buckets, each once) by
@@ -281,9 +300,9 @@ func (p *Pool) Observe(ep Endpoint, c detect.Class) {
 func (p *Pool) ObservePageLoad(ep Endpoint, c detect.Class) {
 	switch {
 	case c.Blocking() || c == detect.Transport:
-		p.pages.observe(ep.Exit, pageFailed)
+		p.pages.observe(ep.gateKey(), pageFailed)
 	case c == detect.OK:
-		p.pages.observe(ep.Exit, pageLoaded)
+		p.pages.observe(ep.gateKey(), pageLoaded)
 	}
 	if c == detect.Transport && ep.Bucket != "" {
 		p.breakers.Observe(ep.Bucket, true)
@@ -410,6 +429,9 @@ func (s *staticList) endpoint(i int) Endpoint {
 // session id embedded in the proxy username and stays sticky for StickyTTL.
 type gateway struct {
 	cfg config.ProxyTier
+	// gate is the tier's shared page-load gate ("" when gateways are not
+	// gated).
+	gate string
 }
 
 func (g *gateway) Name() string { return g.cfg.Name }
@@ -425,7 +447,7 @@ func (g *gateway) bucket() string {
 func (g *gateway) Buckets() []string { return []string{g.bucket()} }
 
 func (g *gateway) Next(allow func(Endpoint) bool) (Endpoint, error) {
-	if !allow(Endpoint{Tier: g.cfg.Name, Bucket: g.bucket()}) {
+	if !allow(Endpoint{Tier: g.cfg.Name, Bucket: g.bucket(), Gate: g.gate}) {
 		return Endpoint{}, ErrTierOpen
 	}
 	return g.endpoint(randomSession()), nil
@@ -456,6 +478,7 @@ func (g *gateway) endpoint(sess string) Endpoint {
 		Country:   g.cfg.Country,
 		ExpiresAt: time.Now().Add(ttl),
 		Bucket:    g.bucket(),
+		Gate:      g.gate,
 	}
 }
 

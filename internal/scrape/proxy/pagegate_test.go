@@ -330,3 +330,41 @@ func TestCanLoadPage(t *testing.T) {
 		t.Fatal("an ungated exit cannot load")
 	}
 }
+
+// With page_loads.gateways (owner D-027), a gateway tier is one gated exit:
+// its new identities start one per interval across the tier, a walled page
+// load pauses them all with the usual doubling backoff, and the sessions
+// keep their own sticky ids (the signer finds them by session, not exit).
+func TestGatewayTierIsGatedAsOne(t *testing.T) {
+	gate := pilotGate
+	gate.Gateways = true
+	p, c := gatedPool(t, gate)
+	a, err := p.Next("res")
+	if err != nil || a.Gate != "res|gateway" || a.Exit != "" || a.SessionID == "" {
+		t.Fatalf("first gateway identity: %+v %v", a, err)
+	}
+	if _, err := p.Next("res"); !errors.Is(err, ErrExitsPaced) {
+		t.Fatalf("a second within the interval: %v", err)
+	}
+	if ep, ok := p.Endpoint("res", "", a.SessionID); !ok || ep.SessionID != a.SessionID {
+		t.Fatalf("the signer's lookup by session: %+v %v", ep, ok)
+	}
+	c.add(2 * time.Minute)
+	b, err := p.Next("res")
+	if err != nil || b.SessionID == a.SessionID {
+		t.Fatalf("after the interval: %+v %v", b, err)
+	}
+	// A checkpoint on any session's page load pauses the tier's new ones.
+	p.ObservePageLoad(b, detect.Checkpoint)
+	c.add(14 * time.Minute)
+	if _, err := p.Next("res"); err == nil {
+		t.Fatal("a new identity during the pause after a checkpoint")
+	}
+	if p.CanLoadPage(a) {
+		t.Fatal("an existing session may not load a page during the pause")
+	}
+	c.add(time.Minute)
+	if _, err := p.Next("res"); err != nil {
+		t.Fatalf("after the pause: %v", err)
+	}
+}

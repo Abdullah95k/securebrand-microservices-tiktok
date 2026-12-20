@@ -136,6 +136,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 		IdentityRPS: tc.IdentityRPS, IdentityBurst: tc.IdentityBurst,
 		MaxRequestsMin: tc.IdentityMaxRequestsMin, MaxRequestsMax: tc.IdentityMaxRequestsMax,
 		MaxPerTier: max(16, slots*len(stages)*13/10),
+		TierMax:    cfg.TT.Proxy.MaxIdentities,
 		// Identities (their page values and cookies) and the exits' page-load
 		// pacing outlive a restart, so a new crawler does not load a page on
 		// every exit at once (fbs 2198746, 5d03830, 27d2062).

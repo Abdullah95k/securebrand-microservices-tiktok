@@ -78,6 +78,12 @@ tt:
 
 **Known gaps.** The account cards a search shows (type 4) and account search are not read (empty from US exits, T37). The canary does not check part C's calls; a drift shows as `tks_discover_pages_total{result="error"}`. Whether a hashtag's or sound's list is served newest first or ranked is T43: re-reads may mostly see the same posts.
 
+**Search and the feed on `res_iq`** (back on 2026-12-20, owner D-027). Two settings keep them from repeating the 2026-11-07 STOP:
+- `proxy.page_loads.gateways: true` gates the gateway tier as one exit: one new identity per pod per `interval`, and after a checkpoint a pause of `backoff`, doubling.
+- `proxy.max_identities: {res_iq: 2}` keeps the identities few and reused.
+
+If challenges climb anyway, the STOP (`tksctl stop`) still applies. To turn the two sources off on their own, set `search: false` and `feed: false` in `tt.discovery.sources`; queued tasks are then dropped. Metric: `tks_proxy_page_loads_deferred_total{tier="res_iq"}`.
+
 ## Part D: following and followers lists
 
 [`discovery-plan.md`](../tiktok/discovery-plan.md) §9; [ADR 0007 §23](../tiktok/adr/0007-tks-data-model-and-contracts.md#23-settled-in-m13-discovery-part-d). For **every monitored account** (the owner's and the ones discovery added, once admitted), tks reads its **following** list (who it follows; source `following`) and its **followers** list (who follows it; source `follower`). C6 run 1 showed both served to a logged-out visitor, unsigned, from US exits. One new call: `/api/user/list/` (operation `user_list`, unsigned), on the account crawlers.
