@@ -608,4 +608,10 @@ From the kickoff research (public sources only; details and citations in [`metho
   - The analysis consumer also reads `analysis.discovered_keywords.v1` (migration 00025): each term becomes a keyword of source `discovered`, lower in trust than the list, best score searched first.
   - It is off past `expires_at` unless pinned; a newer record turns it on again, and a tombstone removes it.
   - Ambiguous terms are never searched alone.
+- **2026-12-20 (M12 build session, for the master; owner D-097):** **commenters' profile pictures.**
+  - With `privacy.download_author_avatars` (on in production), each comment and reply author's avatar is queued for download. It takes the comment's `avatar_thumb`, TikTok's smallest size at about 100 px.
+  - The media id comes from the picture's own key (`parse.AvatarMediaID`, as D-061), so a picture is downloaded once and again only when it changes. Ones already stored, handed over or deleted are skipped with one lookup per page.
+  - They are handed over as MediaRole `PROFILE_PICTURE`, owned by `tt:account:<author id>`.
+  - Media files go to TikTok's CDN directly, never through a proxy tier, so never through `tablet_iq`.
+  - Metric: `tks_commenter_avatars_total{result=queued|known}`; job counter `avatars_queued`.
 

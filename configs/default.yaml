@@ -374,6 +374,8 @@ api:
 privacy:
   pii_mode: full        # full | pseudonymized
   author_hmac_key: "dev-only-change-me"
+  # Comment and reply authors' profile pictures, queued once per picture
+  # (owner D-097); monitored accounts' are always queued with their media.
   download_author_avatars: false
   retention:
     comments_days: 365

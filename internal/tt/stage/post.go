@@ -8,8 +8,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	commonv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/common/v1"
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/crawl/checkpoint"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/kafka"
@@ -339,7 +342,76 @@ func emitComments(ctx context.Context, d *Deps, b *kafka.Batch, t *tkstaskv1.Tas
 		}
 		c["media_queued"] += n
 	}
+	if d.Cfg.Privacy.DownloadAuthorAvatars {
+		n, err := d.authorAvatars(ctx, b, t, src, res.Comments)
+		if err != nil {
+			return err
+		}
+		c["avatars_queued"] += n
+	}
 	return nil
+}
+
+// authorAvatars queues the profile pictures of the page's comment and reply
+// authors (owner D-097), as monitored accounts' are (D-061): media kind
+// avatar owned by the author's account, its id from the picture's own key,
+// so a picture is downloaded once and again only when it changes. The link
+// is the comment's avatar_thumb, TikTok's smallest size (about 100 px).
+// Pictures already stored, handed over or deleted are not queued again;
+// media files go from the downloader to TikTok's CDN directly, not through
+// any proxy tier.
+func (d *Deps) authorAvatars(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, src emit.Source, cbs []parse.CommentBundle) (int64, error) {
+	byID := map[string]*ttv1.Media{}
+	var ids []string
+	for _, cb := range cbs {
+		a := cb.Comment.GetAuthor()
+		if a == nil || a.GetUserId() == 0 || a.AvatarUrl == "" || cb.Comment.Redacted {
+			continue
+		}
+		id := parse.AvatarMediaID(a.GetUserId(), a.AvatarUrl)
+		if byID[id] != nil {
+			continue
+		}
+		byID[id] = &ttv1.Media{Obs: cb.Comment.Obs, MediaId: id, Kind: ttv1.MediaKind_MEDIA_KIND_AVATAR, Variant: "original",
+			UserId: a.GetUserId(), SourceUrl: a.AvatarUrl, SourceExpiresAt: parse.URLExpiry(a.AvatarUrl), AuthorKey: a.AuthorKey}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 || !d.Cfg.TT.Media.KindOn(kindName(ttv1.MediaKind_MEDIA_KIND_AVATAR)) {
+		return 0, nil
+	}
+	if d.DB != nil {
+		rows, err := d.DB.Query(ctx, `SELECT media_id::text FROM media WHERE media_id = ANY($1::uuid[])
+			AND status IN ('stored', 'ready', 'deleted', 'expired')`, ids)
+		if err != nil {
+			return 0, err
+		}
+		known, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return 0, err
+		}
+		for _, k := range known {
+			delete(byID, k)
+			metrics.CommenterAvatars.WithLabelValues("known").Inc()
+		}
+	}
+	var queued int64
+	for _, id := range ids {
+		m := byID[id]
+		if m == nil {
+			continue
+		}
+		if err := d.Emit.Media(ctx, b, src, m); err != nil {
+			return queued, err
+		}
+		rec, err := d.Producer.Record(topics.TaskMedia, m.MediaId, task.NewMedia(t.JobId, m))
+		if err != nil {
+			return queued, err
+		}
+		b.Add(ctx, rec)
+		queued++
+		metrics.CommenterAvatars.WithLabelValues("queued").Inc()
+	}
+	return queued, nil
 }
 
 func topLevelSeen(res parse.CommentsResult) []jobs.SeenComment {
