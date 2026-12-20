@@ -570,3 +570,9 @@ From the kickoff research (public sources only; details and citations in [`metho
   - The API shows names, bio, links, mentions and comment authors to every client that reads data (`api.names_open`, on by default). `pii:read` is still accepted, just no longer needed; `false` restores the gate.
   - Production refuses `pseudonymized`.
   - The brief's D8 row and ADR 0007 §6 record the change for the legal review.
+- **2026-12-20 (M12 build session, for the master; owner D-027 (a) B1):** **cross-platform hand-offs.**
+  - Outgoing (source `xplat`): links and named handles of Facebook, Instagram, YouTube, X, Telegram, Threads, Snapchat and LinkedIn accounts in any stored bio, bio link or new caption go into `tt.xplat_found` (migration 00021). The leader publishes them on `discovery.candidate.v1` for the active platforms (fb, ig, yt), again whenever another TikTok account names one.
+  - Incoming (source `handoff`, consumer group `tks-tt-handoff`): candidates other collectors found for TikTok take the entry check, and their outcome goes back.
+  - `values-production.yaml` turns on both sources and `facebook_discovery`.
+  - The platform still needs to give `tks-tt-handoff` read on `discovery.candidate.v1`, and set the Facebook collector's `api_url` and Secret.
+  - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#cross-platform-hand-offs).

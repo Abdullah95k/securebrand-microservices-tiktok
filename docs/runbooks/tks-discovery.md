@@ -122,6 +122,21 @@ curl -s -H "Authorization: Bearer $KEY" "$TKS/v1/accounts/id:<user id>/follows?d
 
 `list` in the answer is the list's state (`ok`, `hidden`, `gone`, `refused` with `status_code`), when it was read, whether it was read to its end and why the last read stopped; `next_cursor` pages back. In SQL: `SELECT direction, state, last_stop, count(*) FROM tt.follow_lists GROUP BY 1, 2, 3`. Metrics: `tks_follow_pages_total{direction,result}`, `tks_follow_reads_total{direction,stop}` (crawler), `tks_follows_stored_total{direction,result}` (persister), `tks_follow_lists{direction,state}` and `tks_follow_lists_due{direction}` (leader). Many `result="refused"` or `"error"` pages mean TikTok changed the call or stopped serving it logged out: the canary does not check this call yet, so look at `tks_follow_pages_total` first. A `follow_lists_due` that keeps growing means `max_running`, `day_pages` or the budget hold the reads back.
 
+## Cross-platform hand-offs
+
+Owner D-027 (2026-12-20). Two sources, both on in production. tks never calls another platform: it only reads what TikTok already served.
+
+- **`xplat` (outgoing).**
+  - **What it records:** the persister reads every stored account's bio and bio link, and every new post's caption. It records links to, and handles named after, Facebook, Instagram, YouTube, X, Telegram, Threads, Snapchat and LinkedIn (`internal/tt/xplat`, table `tt.xplat_found`).
+  - **What it publishes:** the leader publishes each found account on `discovery.candidate.v1`, with `target_platform` set, `found_by: tks`, `source_platform: tt`, and source `PROFILE_LINK` or `LINK_IN_CONTENT`. It publishes again when another TikTok account names the same one.
+  - **Reserved codes:** only platforms the contract's registry lists as active (fb, ig, yt) are published. The reserved ones (x, tg, th, sc, li) stay recorded until the registry activates them.
+- **`handoff` (incoming).**
+  - **What it reads:** the leader reads `discovery.candidate.v1` as consumer group `tks-tt-handoff`. It takes the candidates other collectors found for TikTok (`target_platform: tt`, `found_by` not `tks`, outcome still pending) as findings with source `handoff`, via `<finder>:<platform>`.
+  - **What happens next:** they take the usual entry check, and the candidate publisher sends the outcome back.
+- **The Facebook hand-off (`tt.facebook_discovery`)** is on too. It sends nothing until the platform sets `api_url` and the `tks-fbs-api` Secret.
+
+In SQL: `SELECT target_platform, source, count(*), sum(accounts), count(published_at) FROM tt.xplat_found GROUP BY 1, 2`.
+
 ## The Iraq score
 
 Each kind of signal counts once. One **strong** signal passes; so do two **different medium** ones; **weak** signals never pass alone or with one medium one.

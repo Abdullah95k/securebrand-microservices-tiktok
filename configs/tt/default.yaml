@@ -337,6 +337,11 @@ tt:
   # and C6 and counsel (G2) allow it. Bulk import needs none of it.
   discovery:
     enabled: false
+    # By name: mention, reply, commenter, search, hashtag, sound, feed,
+    # related, following, follower, repost; xplat (other platforms'
+    # accounts in bios and captions, to their collectors on
+    # discovery.candidate.v1) and handoff (accounts other collectors found
+    # for TikTok, from the same topic; owner D-027).
     sources: {}
     # Accounts discovery adds a day, for testing; 0 = no cap (production).
     max_new_per_day: 0

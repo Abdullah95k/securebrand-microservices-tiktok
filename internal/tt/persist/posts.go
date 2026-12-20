@@ -13,6 +13,7 @@ import (
 	commonv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/common/v1"
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/xplat"
 )
 
 var postCols = []string{"created_at", "post_id", "user_id", "kind", "caption", "text_ranges", "hashtags", "hashtag_ids",
@@ -207,6 +208,9 @@ func (w *Writer) Posts(ctx context.Context, ps []*ttv1.Post) error {
 			if err := recordSightings(ctx, tx, w.postSightings(ps, fresh), got); err != nil {
 				return err
 			}
+			if err := w.recordXplat(ctx, tx, ps, fresh); err != nil {
+				return err
+			}
 			if err := recordFinds(ctx, tx, finds, got); err != nil {
 				return err
 			}
@@ -356,5 +360,29 @@ func (w *Writer) PostMetrics(ctx context.Context, ms []*ttv1.PostMetrics) error 
 	}
 	written("post_metrics", n, start)
 	metrics.PersistRows.WithLabelValues("post_metrics", "unchanged").Add(float64(int64(len(ms)) - n))
+	return nil
+}
+
+// recordXplat stores the other platforms' accounts new posts' captions name
+// (owner D-027: cross-platform hand-offs).
+func (w *Writer) recordXplat(ctx context.Context, tx pgx.Tx, ps []*ttv1.Post, fresh []int64) error {
+	if len(fresh) == 0 || !w.on(xplat.Source) {
+		return nil
+	}
+	isNew := make(map[int64]bool, len(fresh))
+	for _, id := range fresh {
+		isNew[id] = true
+	}
+	for _, p := range ps {
+		if !isNew[p.PostId] || p.Caption == "" {
+			continue
+		}
+		if refs := xplat.Find(p.Caption); len(refs) > 0 {
+			id := p.PostId
+			if err := xplat.Record(ctx, tx, refs, xplat.InContent, p.UserId, &id, observed(p.Obs)); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/fbdisc"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/scheduler"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/xplat"
 )
 
 // leaderKey is tks's scheduler lock (ADR 0006 §5), taken in tks's own
@@ -91,11 +92,15 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	disc := &scheduler.Discovery{D: &discovery.Discoverer{DB: db, Cfg: cfg}, Dispatch: disp}
 	fin.Entry = disc.Entry
 	var cands *content.Candidates
+	var xp *content.XPlat
 	if cfg.TT.Content.Enabled {
 		// The shared contract's coverage and candidates (M15b).
 		ce := &content.Emitter{DB: db, Producer: producer, Options: conformance.Options{Production: cfg.TT.Content.Production}}
 		fin.Content, reaper.Content = ce, ce
 		cands = &content.Candidates{E: ce}
+		if cfg.TT.Discovery.SourceOn(xplat.Source) {
+			xp = &content.XPlat{E: ce}
+		}
 	}
 
 	ops.AddCheck("postgres", db.Ping)
@@ -139,6 +144,29 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 				_, err := cands.Tick(ctx)
 				return err
 			})
+		})
+	}
+	if xp != nil {
+		// Other platforms' accounts named in TikTok bios and captions, to
+		// their collectors (owner D-027).
+		loops = append(loops, func(ctx context.Context) error {
+			return sharedsched.Every(ctx, "xplat", time.Minute, func(ctx context.Context) error {
+				_, err := xp.Tick(ctx)
+				return err
+			})
+		})
+	}
+	if cfg.TT.Discovery.SourceOn(xplat.Handoff) {
+		// The accounts other collectors found for TikTok (owner D-027),
+		// read by the leader alone.
+		inbox := &xplat.Inbox{D: disc.D}
+		loops = append(loops, func(ctx context.Context) error {
+			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: "tks-tt-handoff",
+				Topics: []string{content.TopicCandidate}, MaxInflight: 8, MaxInflightPerPartition: 1}, inbox.Handle)
+			if err != nil {
+				return err
+			}
+			return c.Run(ctx)
 		})
 	}
 	// A5: the last 24 hours priced (tks_cost_per_account_usd); over the

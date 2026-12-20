@@ -34,6 +34,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/xplat"
 )
 
 // Writer performs batched upserts into schema tt. DB must be a pool pinned
@@ -254,8 +255,20 @@ func (w *Writer) Accounts(ctx context.Context, as []*ttv1.Account) error {
 			n++
 			clear(got)
 			bio, err := writeAccount(ctx, tx, a)
-			if err != nil || !bio || !w.on(discovery.SourceMention) {
+			if err != nil || !bio {
 				return err
+			}
+			// Other platforms' accounts in any stored account's bio (owner
+			// D-027: cross-platform hand-offs).
+			if w.on(xplat.Source) {
+				if refs := xplat.Find(a.GetBioLink(), a.Bio); len(refs) > 0 {
+					if err := xplat.Record(ctx, tx, refs, xplat.InProfile, a.UserId, nil, observed(a.Obs)); err != nil {
+						return err
+					}
+				}
+			}
+			if !w.on(discovery.SourceMention) {
+				return nil
 			}
 			return recordBio(ctx, tx, a, got)
 		})

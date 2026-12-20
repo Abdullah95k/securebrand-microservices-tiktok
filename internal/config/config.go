@@ -605,7 +605,10 @@ type IraqScore struct {
 
 // DiscoverySources are the ways discovery finds accounts (account_sources.how
 // beyond api and import).
-var DiscoverySources = []string{"mention", "reply", "commenter", "search", "hashtag", "sound", "feed", "related", "following", "follower", "repost"}
+// xplat hands other platforms' accounts named in bios and captions to their
+// collectors, and handoff takes the accounts other collectors found for
+// TikTok (owner D-027).
+var DiscoverySources = []string{"mention", "reply", "commenter", "search", "hashtag", "sound", "feed", "related", "following", "follower", "repost", "xplat", "handoff"}
 
 // SourceOn says whether discovery runs source.
 func (d Discovery) SourceOn(source string) bool { return d.Enabled && d.Sources[source] }
