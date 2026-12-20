@@ -634,4 +634,5 @@ From the kickoff research (public sources only; details and citations in [`metho
     - links naming an erased account go out again with the replacement ID;
     - its key is tombstoned on `content.follow.v1`;
     - the gate rows naming it are deleted.
+  - The T41 probe: every finished follow-list read logs one line of counts (`follows: list read`): direction, stop, pages, people, TikTok's list total and whether the deep walk ended. It also logs the order: `newest_first` when a re-read found new people only above known ones, `other` when it did not, `unknown` on a first read. The first reads after the rebuild are the probe, with the defaults (max_pages 20); the result goes to the master before any scale-up.
 
