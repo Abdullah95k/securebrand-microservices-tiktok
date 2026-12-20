@@ -77,14 +77,20 @@ config:
     # paced on each static exit (the ISP tier), and an exit whose page load
     # is walled (a checkpoint) loads no page for 30 min, doubling up to
     # 4 h, while its API calls go on. A precaution: the 2026-11-07 STOP's
-    # checkpoints were all on res_iq (a gateway, which this gate does not
-    # cover; see tt.discovery.sources); the ISP page loads stayed ok. The
+    # checkpoints were all on res_iq, a gateway; the ISP page loads stayed
+    # ok. gateways: true (owner D-027) gates each gateway tier as one exit:
+    # a pod starts at most one new res_iq identity per 20 min, and a
+    # checkpoint pauses new ones for 30 min doubling to 4 h. max_identities
+    # keeps a pod's res_iq identities to 2, so search and feed reuse them
+    # warm instead of bootstrapping one per task (the STOP's cause). The
     # gate is per pod, so the fleet's rate is this times the crawler pods.
     proxy:
       page_loads:
         interval: 20m
         backoff: 30m
         max_backoff: 4h
+        gateways: true
+      max_identities: {res_iq: 2}
     # Failures and a 1 % sample of good answers, kept for good under
     # tks/keep/ (all would also keep every other answer under tks/30d/).
     capture_raw: sample
@@ -188,19 +194,22 @@ config:
       # already wait qualified, so 50 loses no admissions.
       entry:
         max_running: 50
-      # Search and feed are off (2026-11-07 STOP): on res_iq, each of their
-      # tasks bootstrapped a new identity with a profile page through the
-      # residential gateway (a new exit each time), TikTok checkpointed
-      # those page loads (809 in 2 h), and each checkpoint retried on yet
-      # another identity. The page-load gate does not cover a gateway. On
-      # again only with a fix that bootstraps far less on res_iq.
+      # Search and feed were off after the 2026-11-07 STOP: on res_iq, each
+      # of their tasks bootstrapped a new identity with a profile page
+      # through the residential gateway (a new exit each time), TikTok
+      # checkpointed those page loads (809 in 2 h), and each checkpoint
+      # retried on yet another identity. On again (owner D-027, "all
+      # discovery always on") with the fix above: proxy.page_loads.gateways
+      # and proxy.max_identities bootstrap at most one res_iq identity per
+      # pod per 20 min, reuse two, and pause after a checkpoint. The
+      # challenge-rate STOP (tksctl stop) still applies.
       # repost (M19, owner D-047): monitored accounts' reposts tabs every
       # 7 days and each checked candidate's once, on the ISP tier.
       # xplat and handoff (owner D-027, 2026-12-20): other platforms'
       # accounts named in bios and captions go to their collectors on
       # discovery.candidate.v1, and the accounts other collectors found for
       # TikTok come in as the source "handoff".
-      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: false, feed: false, repost: true,
+      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: true, feed: true, repost: true,
         xplat: true, handoff: true}
       search:
         tier: res_iq

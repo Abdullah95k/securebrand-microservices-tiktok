@@ -602,3 +602,42 @@ func TestAcquireForPageLoadAtTheCapGivesUp(t *testing.T) {
 		t.Fatalf("gave up after %s, want PacedWait", d)
 	}
 }
+
+// proxy.max_identities caps one tier's live identities (owner D-027): its
+// tasks wait for a released one, warm and bootstrapped, instead of starting
+// new ones; other tiers keep the pool's cap.
+func TestTierMax(t *testing.T) {
+	proxies, err := proxy.New(config.Proxy{Tiers: []config.ProxyTier{
+		{Name: "res", Kind: "gateway", Gateway: "http://gw.example:7777", Username: "u", Password: "p", Country: "iq"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpBytes, _ := configs.FS.ReadFile("fingerprints.yaml")
+	fps, err := LoadFingerprints(fpBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := NewPool(PoolConfig{BaseURL: "https://www.tiktok.com", Profile: "chrome_146", IdentityRPS: 1, IdentityBurst: 1,
+		MaxRequestsMin: 1000, MaxRequestsMax: 1001, MaxPerTier: 8, TierMax: map[string]int{"res": 1}}, proxies,
+		fps, func(transport.Options) (transport.Doer, error) { return transport.NewStd(time.Second), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a, err := pool.Acquire(ctx, "res")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if _, err := pool.Acquire(wctx, "res"); err == nil {
+		t.Fatal("a second identity past the tier's cap")
+	}
+	pool.Release(a)
+	if b, err := pool.Acquire(ctx, "res"); err != nil || b != a {
+		t.Fatalf("the released identity is reused: %v", err)
+	}
+	if d, err := pool.Acquire(ctx, "direct"); err != nil || d == nil {
+		t.Fatalf("another tier keeps the pool's cap: %v", err)
+	}
+}

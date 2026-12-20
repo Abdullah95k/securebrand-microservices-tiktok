@@ -942,6 +942,11 @@ type Proxy struct {
 	Breaker breaker.Config `koanf:"breaker"`
 	// PageLoads paces page loads on each static exit, apart from GraphQL.
 	PageLoads PageLoads `koanf:"page_loads"`
+	// MaxIdentities caps a tier's live identities per pod (tier name to
+	// count; 0 or absent: the crawler's own cap), so the tasks on it reuse
+	// a few warm identities instead of bootstrapping new ones (owner D-027:
+	// search and the feed on res_iq).
+	MaxIdentities map[string]int `koanf:"max_identities"`
 }
 
 // PageLoads paces page loads (HTML), the requests Facebook walls for
@@ -954,6 +959,12 @@ type PageLoads struct {
 	// doubling up to MaxBackoff; a page that loads resets it.
 	Backoff    time.Duration `koanf:"backoff"`
 	MaxBackoff time.Duration `koanf:"max_backoff"`
+	// Gateways gates each gateway tier as one exit: a gateway gives every
+	// new session a new exit, so its new identities' page loads (their
+	// bootstrap) are paced tier-wide and pause together after a walled one
+	// (owner D-027: the fix of the 2026-11-07 STOP, before search and the
+	// feed came back on res_iq).
+	Gateways bool `koanf:"gateways"`
 }
 
 type ProxyTier struct {

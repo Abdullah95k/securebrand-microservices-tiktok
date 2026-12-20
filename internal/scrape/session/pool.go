@@ -31,6 +31,9 @@ type PoolConfig struct {
 	MaxRequestsMax int
 	// MaxPerTier caps live identities per tier; Acquire waits at the cap.
 	MaxPerTier int
+	// TierMax overrides MaxPerTier for the tiers it names (a positive
+	// count; config proxy.max_identities).
+	TierMax map[string]int
 	// Store, when set, keeps sessions across a restart (Save, Resume).
 	Store Store
 	// PacedWait is how long Acquire waits for an identity of the tier to be
@@ -152,7 +155,7 @@ func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) 
 			p.idle[tier] = append(list[:i], list[i+1:]...)
 			return id, nil
 		}
-		if p.live[tier] < p.cfg.MaxPerTier && !time.Now().Before(createAt) {
+		if p.live[tier] < p.maxFor(tier) && !time.Now().Before(createAt) {
 			p.live[tier]++
 			p.mu.Unlock()
 			id, err := p.create(tier)
@@ -179,7 +182,7 @@ func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) 
 		// At the cap, or no exit can start an identity: wait for a release
 		// (or a cooldown to end). A release may never suit a page load at
 		// the cap: that wait is bounded too.
-		if usable != nil && waitUntil.IsZero() && p.live[tier] >= p.cfg.MaxPerTier {
+		if usable != nil && waitUntil.IsZero() && p.live[tier] >= p.maxFor(tier) {
 			waitUntil, pacedErr = time.Now().Add(p.cfg.PacedWait), proxy.ErrExitsPaced
 		}
 		wake := time.Second
@@ -196,6 +199,14 @@ func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) 
 		stop()
 		timer.Stop()
 	}
+}
+
+// maxFor is tier's cap on live identities.
+func (p *Pool) maxFor(tier string) int {
+	if n := p.cfg.TierMax[tier]; n > 0 {
+		return n
+	}
+	return p.cfg.MaxPerTier
 }
 
 // Release returns id to the pool, or retires it.
@@ -372,7 +383,7 @@ func (p *Pool) resumeSessions(saved []Saved) int {
 			continue
 		}
 		p.mu.Lock()
-		if p.live[s.Tier] >= p.cfg.MaxPerTier {
+		if p.live[s.Tier] >= p.maxFor(s.Tier) {
 			p.mu.Unlock()
 			id.Doer.Close()
 			continue
