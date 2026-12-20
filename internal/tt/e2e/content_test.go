@@ -100,7 +100,14 @@ func checkContent(t *testing.T, s *Stack) {
 			}
 		}
 	}
+	var follows int64
+	if err := s.DB.QueryRow(context.Background(), `SELECT count(*) FROM follows`).Scan(&follows); err != nil {
+		t.Fatal(err)
+	}
 	for _, tp := range content.Topics {
+		if tp == "content.follow.v1" && follows == 0 {
+			continue // follow lists are read only with discovery part D on
+		}
 		if len(pub[tp]) == 0 {
 			t.Errorf("nothing published on %s", tp)
 		}

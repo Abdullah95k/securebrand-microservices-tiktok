@@ -626,4 +626,12 @@ From the kickoff research (public sources only; details and citations in [`metho
   - The persister and the media downloader rewrite the account's later records the same way.
   - A recheck 10 minutes later drops the subject's id. A replay changes nothing.
   - Metrics: `tks_erasure_records_total`, `tks_erasure_requests_total`, `tks_erasure_rows_total`, `tks_erasure_pending` and `tks_erasure_suppressed_total`.
+- **2026-12-21 (M12 build session, for the master; owner D-101, signal 11):** **follow links on `content.follow.v1` (contracts v1.12.0).**
+  - Each link the persister writes from `tt.follow.v1` also goes out as `content.v1.Follow`, keyed by the monitored account's ID (`Envelope.kind` `follow`). It carries the direction, the person as an `AccountRef` with an ID, and what the list showed (private, posts, followers, following).
+  - Each link has its own change-gate row (`follow/<account>/<direction>/<person>`). A link goes out when it is new or what the list showed changes, and at most once a day when it is only seen again.
+  - It is switched by `tt.content.follows`: on by default, off in production until collection resumes.
+  - Erasure (D-098) also covers follow links:
+    - links naming an erased account go out again with the replacement ID;
+    - its key is tombstoned on `content.follow.v1`;
+    - the gate rows naming it are deleted.
 

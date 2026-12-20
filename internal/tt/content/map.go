@@ -160,6 +160,9 @@ func mode(m commonv1.CrawlMode) contentv1.CrawlMode {
 // envelope builds a message's envelope from the record's observation.
 func envelope(kind, entity string, native int64, o *commonv1.Observation, partial bool) *contentv1.Envelope {
 	n := strconv.FormatInt(native, 10)
+	if entity == "account" {
+		n = accountNative(native) // an erased account's replacement (owner D-098)
+	}
 	at := observedAt(o)
 	return &contentv1.Envelope{
 		Platform: Platform, Kind: kind, Id: ID(entity, n), NativeId: n,
@@ -695,6 +698,45 @@ func Media(md *ttv1.Media) []*Event {
 	return []*Event{newEvent(m, env, topicMedia, func(c proto.Message) {
 		c.(*contentv1.Media).SourceUrl, c.(*contentv1.Media).SourceExpiresAt = "", nil
 	}, false)}
+}
+
+// Follow maps one person on a monitored account's followers or following
+// list to content.follow.v1, keyed by the monitored account (owner D-101,
+// signal 11). Each link has its own gate row, so a link goes out when it
+// is new or what the list showed of the person changed, and at most once a
+// day when it is only seen again (the change gate's daily rule).
+func Follow(f *ttv1.Follow) []*Event {
+	if f.UserId == 0 || f.Person.GetUserId() == 0 || f.Person.GetUserId() == f.UserId {
+		return nil
+	}
+	var dir contentv1.FollowDirection
+	switch f.Direction {
+	case ttv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWER:
+		dir = contentv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWER
+	case ttv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWING:
+		dir = contentv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWING
+	default:
+		return nil
+	}
+	person := personRef(f.Person)
+	if person == nil || person.Id == "" {
+		return nil
+	}
+	env := envelope("follow", "account", f.UserId, f.Obs, false)
+	m := &contentv1.Follow{Envelope: env, Direction: dir, Person: person, PersonPrivate: f.Private,
+		PersonPosts: f.VideoCount, PersonFollowers: f.FollowerCount, PersonFollowing: f.FollowingCount}
+	e := newEvent(m, env, topicFollow, nil, true)
+	e.Gate = FollowGate(env.Id, dir, person.Id)
+	return []*Event{e}
+}
+
+// FollowGate is a link's change-gate key: "follow/<account>/<direction>/<person>".
+func FollowGate(account string, dir contentv1.FollowDirection, person string) string {
+	d := "follower"
+	if dir == contentv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWING {
+		d = "following"
+	}
+	return "follow/" + account + "/" + d + "/" + person
 }
 
 func newEvent(m proto.Message, env *contentv1.Envelope, topic string, strip func(proto.Message), daily bool) *Event {

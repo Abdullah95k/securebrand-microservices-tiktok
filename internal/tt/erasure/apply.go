@@ -46,6 +46,9 @@ type Changes struct {
 	Posts    []int64 // post ids
 	Comments []int64 // comment ids
 	Avatars  []string
+	// Follows is how many follow links name the stand-in (sent again on
+	// content.follow.v1).
+	Follows int64
 }
 
 // mentionSQL rewrites a text_ranges array: a mention of the subject (by
@@ -80,7 +83,8 @@ func Plan(ctx context.Context, tx pgx.Tx, s Subject) (*Changes, error) {
 	b64 := base64.StdEncoding
 	args := pgx.NamedArgs{"uid": s.UserID, "key": s.Key, "standin": s.StandIn, "standkey": s.StandInKey,
 		"key64": b64.EncodeToString(s.Key), "standkey64": b64.EncodeToString(s.StandInKey), "refs": refs,
-		"gates": []string{"account/" + accountID(s.UserID), "account_snapshot/" + accountID(s.UserID)}}
+		"gates": []string{"account/" + accountID(s.UserID), "account_snapshot/" + accountID(s.UserID)},
+		"acct":  accountID(s.UserID)}
 	var subjectPosts []int64
 	steps := []step{
 		// What describes the person, and tks's monitoring of the account
@@ -111,6 +115,9 @@ func Plan(ctx context.Context, tx pgx.Tx, s Subject) (*Changes, error) {
 		{"account_snapshots", "deleted", `DELETE FROM account_snapshots WHERE user_id = @uid`, nil, nil},
 		{"people", "deleted", `DELETE FROM people WHERE author_key = @key OR user_id = @uid`, nil, nil},
 		{"content_state", "deleted", `DELETE FROM content_state WHERE id = ANY(@gates)`, nil, nil},
+		// The follow links' gate rows that name the account (content.follow.v1).
+		{"content_state", "deleted", `DELETE FROM content_state WHERE starts_with(id, 'follow/' || @acct::text || '/')
+			OR (starts_with(id, 'follow/') AND right(id, length(@acct::text) + 1) = '/' || @acct::text)`, nil, nil},
 		// Profile pictures, the account's and the commenter avatars: a row
 		// without a file goes now; a stored file goes to the sweeper (due
 		// now), its row stripped of the source and keyed by the stand-in
@@ -178,6 +185,10 @@ func Plan(ctx context.Context, tx pgx.Tx, s Subject) (*Changes, error) {
 		return nil, err
 	}
 	ch.Comments = uniq(append(append(append(onPosts, byStandIn...), commentsBy...), commentsMentioning...))
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM follows WHERE user_id = $1 OR person_user_id = $1`, s.StandIn).
+		Scan(&ch.Follows); err != nil {
+		return nil, fmt.Errorf("erasure: follows: %w", err)
+	}
 	return ch, nil
 }
 

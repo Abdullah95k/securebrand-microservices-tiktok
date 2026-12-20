@@ -110,6 +110,9 @@ config:
     content:
       enabled: true
       production: true
+      # Follow links on content.follow.v1 (owner D-101, signal 11): off
+      # until collection resumes; the platform makes the topic and the ACL.
+      follows: false
     # Videos' subtitle texts (M17) go on tt.subtitle.v1, which the platform
     # makes (hand-over §6): on once it exists. A crawler producing to a
     # missing topic would retry its tasks until the topic is made.

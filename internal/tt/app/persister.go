@@ -36,7 +36,8 @@ func NewPersister(cfg *config.Config, db *pgxpool.Pool, linger time.Duration, no
 		if err != nil {
 			return nil, err
 		}
-		ce = &content.Emitter{DB: db, Producer: p, Options: conformance.Options{Production: cfg.TT.Content.Production}}
+		ce = &content.Emitter{DB: db, Producer: p, Options: conformance.Options{Production: cfg.TT.Content.Production},
+			Follows: cfg.TT.Content.Follows}
 	}
 	return ttpersist.NewConsumer(kcfg, w, ce, 2000, linger)
 }

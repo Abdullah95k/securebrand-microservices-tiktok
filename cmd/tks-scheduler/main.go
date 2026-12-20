@@ -30,8 +30,8 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/content"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/cost"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
-	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/fbdisc"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/scheduler"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
@@ -97,7 +97,8 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	var ce *content.Emitter
 	if cfg.TT.Content.Enabled {
 		// The shared contract's coverage and candidates (M15b).
-		ce = &content.Emitter{DB: db, Producer: producer, Options: conformance.Options{Production: cfg.TT.Content.Production}}
+		ce = &content.Emitter{DB: db, Producer: producer, Options: conformance.Options{Production: cfg.TT.Content.Production},
+			Follows: cfg.TT.Content.Follows}
 		fin.Content, reaper.Content = ce, ce
 		cands = &content.Candidates{E: ce}
 		if cfg.TT.Discovery.SourceOn(xplat.Source) {

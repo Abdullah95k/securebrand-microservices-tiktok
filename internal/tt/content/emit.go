@@ -44,6 +44,9 @@ type Emitter struct {
 	Options conformance.Options
 	// Counts, when set, also tallies the outcomes for the caller.
 	Counts *SendCounts
+	// Follows publishes the follow links on content.follow.v1
+	// (tt.content.follows; owner D-101).
+	Follows bool
 }
 
 // Map maps a batch of tt.*.v1 records to contract events. owners gives the
@@ -69,6 +72,8 @@ func Map(msgs []proto.Message, owners map[int64]*Owner, subtitles map[int64][]*t
 			out = append(out, Audio(m)...)
 		case *ttv1.Media:
 			out = append(out, Media(m)...)
+		case *ttv1.Follow:
+			out = append(out, Follow(m)...)
 		}
 	}
 	return out
@@ -98,6 +103,9 @@ func latest(es []*Event) []*Event {
 // Emit maps msgs, passes them through the change gate and produces the
 // events that passed, all before the gate's transaction commits.
 func (e *Emitter) Emit(ctx context.Context, msgs []proto.Message) error {
+	if !e.Follows {
+		msgs = withoutFollows(msgs)
+	}
 	owners, err := e.owners(ctx, msgs)
 	if err != nil {
 		return fmt.Errorf("content: owners: %w", err)
@@ -200,6 +208,8 @@ func Check(m proto.Message, opt conformance.Options) error {
 		return conformance.Metrics(m, opt)
 	case *contentv1.Media:
 		return conformance.Media(m, opt)
+	case *contentv1.Follow:
+		return conformance.Follow(m, opt)
 	case *contentv1.Audio:
 		return conformance.Envelope(m.GetEnvelope(), "audio", opt).Err()
 	case *mediav1.MediaReady:
@@ -214,6 +224,22 @@ func Check(m proto.Message, opt conformance.Options) error {
 		return checkCoverage(m)
 	}
 	return fmt.Errorf("content: no check for %T", m)
+}
+
+// withoutFollows drops the follow links (tt.content.follows off).
+func withoutFollows(msgs []proto.Message) []proto.Message {
+	for i, m := range msgs {
+		if _, ok := m.(*ttv1.Follow); ok {
+			out := append([]proto.Message{}, msgs[:i]...)
+			for _, m := range msgs[i+1:] {
+				if _, ok := m.(*ttv1.Follow); !ok {
+					out = append(out, m)
+				}
+			}
+			return out
+		}
+	}
+	return msgs
 }
 
 // owners reads the stored accounts of the batch's posts.
@@ -269,7 +295,8 @@ func gate(ctx context.Context, tx pgx.Tx, evs []*Event) (map[string]*time.Time, 
 				AND EXCLUDED.text_hash <> t.text_hash THEN EXCLUDED.observed_at ELSE t.edited_at END
 		WHERE t.observed_at < EXCLUDED.observed_at
 		  AND (t.content_hash <> EXCLUDED.content_hash
-		    OR (starts_with(EXCLUDED.id, 'metrics/') AND t.observed_at <= EXCLUDED.observed_at - interval '1 day'))
+		    OR ((starts_with(EXCLUDED.id, 'metrics/') OR starts_with(EXCLUDED.id, 'follow/'))
+		      AND t.observed_at <= EXCLUDED.observed_at - interval '1 day'))
 		RETURNING id, edited_at`, ids, hashes, texts, ats)
 	if err != nil {
 		return nil, err

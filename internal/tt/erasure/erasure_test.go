@@ -108,7 +108,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	prod := &fakeProducer{}
-	ce := &content.Emitter{DB: db, Producer: prod, Options: conformance.Options{Production: true}}
+	ce := &content.Emitter{DB: db, Producer: prod, Options: conformance.Options{Production: true}, Follows: true}
 	w := &persist.Writer{DB: db, Erasure: &erasure.Suppressor{DB: db, Secret: secret}}
 	return &env{db: db, prod: prod, ce: ce, sink: persist.Sink{W: w, Content: ce}}
 }
@@ -155,6 +155,12 @@ func (e *env) seed(t *testing.T, at time.Time) {
 			Variant: "original", AuthorKey: emit.AuthorKey(secret, subject), SourceUrl: "https://example.org/c.jpg"},
 		&ttv1.Media{Obs: obs(at, "cover"), MediaId: "33333333-3333-5333-8333-333333333333", Kind: ttv1.MediaKind_MEDIA_KIND_COVER,
 			Variant: "original", UserId: subject, PostId: proto.Int64(1), SourceUrl: "https://example.org/v.jpg"},
+		// The subject on the other account's followers list, and the
+		// commenter on the subject's.
+		&ttv1.Follow{Obs: obs(at, "f1"), UserId: other, Direction: ttv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWER,
+			Person: person(subject, "subject"), VideoCount: proto.Int64(4)},
+		&ttv1.Follow{Obs: obs(at, "f2"), UserId: subject, Direction: ttv1.FollowDirection_FOLLOW_DIRECTION_FOLLOWER,
+			Person: person(commenter, "commenter")},
 	}
 	if err := e.sink.Write(ctx, msgs); err != nil {
 		t.Fatal(err)
@@ -313,7 +319,7 @@ func TestErasure(t *testing.T) {
 		}
 	}
 	for _, k := range []string{"content.account.v1|tt:account:7001", "content.account_snapshot.v1|tt:account:7001",
-		"content.media.v1|tt:media:11111111-1111-5111-8111-111111111111"} {
+		"content.media.v1|tt:media:11111111-1111-5111-8111-111111111111", "content.follow.v1|tt:account:7001"} {
 		if !tomb[k] {
 			t.Errorf("no tombstone %s (got %v)", k, tomb)
 		}
@@ -358,6 +364,26 @@ func TestErasure(t *testing.T) {
 	}
 	if c := comments["tt:comment:11"]; c == nil || c.AccountId != rep || c.Author.GetAccount().GetHandle() != "commenter" {
 		t.Errorf("a comment on the subject's post: %v", c)
+	}
+	follows := map[string]*contentv1.Follow{}
+	for _, r := range byTopic["content.follow.v1"] {
+		if r.Value == nil {
+			continue
+		}
+		var f contentv1.Follow
+		if err := proto.Unmarshal(r.Value, &f); err != nil {
+			t.Fatal(err)
+		}
+		follows[f.Envelope.Id+" "+f.Person.GetId()] = &f
+	}
+	if f := follows["tt:account:8001 "+rep]; f == nil || f.Person.GetHandle() != "" || f.PersonPosts != nil {
+		t.Errorf("the subject on another account's list: %v (all %v)", f, follows)
+	}
+	if f := follows[rep+" tt:account:8002"]; f == nil || f.Person.GetHandle() != "commenter" {
+		t.Errorf("the subject's own list: %v", f)
+	}
+	if n := e.one(t, `SELECT count(*) FROM content_state WHERE id LIKE '%tt:account:7001%'`); n != 0 {
+		t.Errorf("%d gate rows name the subject", n)
 	}
 
 	// A later crawl: the profile and picture are dropped, the post and the

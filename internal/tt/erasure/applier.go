@@ -19,7 +19,7 @@ import (
 
 // Content topics an erased account's key is tombstoned on (account-keyed),
 // and the media topic its profile pictures' keys are tombstoned on.
-var tombstoneTopics = []string{"content.account.v1", "content.account_snapshot.v1"}
+var tombstoneTopics = []string{"content.account.v1", "content.account_snapshot.v1", "content.follow.v1"}
 
 const mediaTopic = "content.media.v1"
 
@@ -246,6 +246,17 @@ func (a *Applier) republish(ctx context.Context, p pending, ch *Changes, now tim
 		}
 		if err := a.Content.Emit(ctx, msgs); err != nil {
 			return fmt.Errorf("erasure: send comments: %w", err)
+		}
+	}
+	if ch.Follows > 0 {
+		msgs, err := LoadFollows(ctx, a.DB, p.entry.StandIn, now)
+		if err != nil {
+			return err
+		}
+		for i := 0; i < len(msgs); i += sendBatch {
+			if err := a.Content.Emit(ctx, msgs[i:min(i+sendBatch, len(msgs))]); err != nil {
+				return fmt.Errorf("erasure: send follows: %w", err)
+			}
 		}
 	}
 	prod := a.Content.Producer

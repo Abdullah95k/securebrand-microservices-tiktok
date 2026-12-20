@@ -12,6 +12,9 @@ const (
 	topicMetrics         = "content.metrics.v1"
 	topicMedia           = "content.media.v1"
 	topicAudio           = "content.audio.v1"
+	// topicFollow carries the links on monitored accounts' followers and
+	// following lists (contracts v1.12.0; owner D-101, signal 11).
+	topicFollow = "content.follow.v1"
 
 	// The media hand-off (M15b): tks-media-downloader announces each
 	// stored file; the consumers acknowledge it, and its sweeper deletes
@@ -31,7 +34,7 @@ const (
 )
 
 // Topics lists the content.* topics the persister publishes on.
-var Topics = []string{topicAccount, topicAccountSnapshot, topicPost, topicComment, topicMetrics, topicMedia, topicAudio}
+var Topics = []string{topicAccount, topicAccountSnapshot, topicPost, topicComment, topicMetrics, topicMedia, topicAudio, topicFollow}
 
 // AllTopics lists every shared topic tks publishes on or reads: the
 // persister's, the media hand-off's, coverage and candidates. The platform

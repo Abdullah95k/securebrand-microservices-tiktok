@@ -266,3 +266,38 @@ func LoadComments(ctx context.Context, db *pgxpool.Pool, ids []int64, at time.Ti
 	}
 	return out, rows.Err()
 }
+
+// LoadFollows rebuilds the follow links that name a stand-in, as the
+// monitored account or as the person, with the other side as people holds
+// them.
+func LoadFollows(ctx context.Context, db *pgxpool.Pool, standIn int64, at time.Time) ([]proto.Message, error) {
+	rows, err := db.Query(ctx, `SELECT f.user_id, f.direction, f.person_user_id, f.author_key, f.person_private,
+			f.person_videos, f.person_followers, f.person_following,
+			pe.sec_uid, pe.username, pe.nickname, pe.avatar_url, pe.verified
+		FROM follows f LEFT JOIN people pe ON pe.author_key = f.author_key AND f.person_user_id <> $1
+		WHERE f.user_id = $1 OR f.person_user_id = $1 ORDER BY f.user_id, f.direction, f.person_user_id`, standIn)
+	if err != nil {
+		return nil, fmt.Errorf("erasure: load follows: %w", err)
+	}
+	defer rows.Close()
+	var out []proto.Message
+	for rows.Next() {
+		var (
+			dir                     string
+			personID                int64
+			key                     []byte
+			sec, user, nick, avatar *string
+			verified                *bool
+		)
+		f := &ttv1.Follow{Obs: observation(at)}
+		if err := rows.Scan(&f.UserId, &dir, &personID, &key, &f.Private, &f.VideoCount, &f.FollowerCount, &f.FollowingCount,
+			&sec, &user, &nick, &avatar, &verified); err != nil {
+			return nil, err
+		}
+		f.Direction = ttv1.FollowDirection(enumValue(ttv1.FollowDirection_value, "FOLLOW_DIRECTION_", dir))
+		f.Person = &ttv1.Person{AuthorKey: key, UserId: &personID, SecUid: str(sec), Username: str(user),
+			Nickname: str(nick), AvatarUrl: str(avatar), Verified: verified}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
