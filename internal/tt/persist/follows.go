@@ -90,6 +90,9 @@ func (w *Writer) Follows(ctx context.Context, fs []*ttv1.Follow) error {
 		}
 		jobs = append(jobs, job)
 		byKey[k] = f
+		if p.GetUserId() < 0 {
+			continue // an erased person's stand-in (owner D-098): no person record
+		}
 		if prev, ok := people[string(p.AuthorKey)]; !ok || !prev[9].(time.Time).After(seen) {
 			people[string(p.AuthorKey)] = []any{p.AuthorKey, p.UserId, nilIfEmpty(p.SecUid), nilIfEmpty(p.Username),
 				nilIfEmpty(p.Nickname), nilIfEmpty(p.AvatarUrl), p.Verified, nilIfEmpty(p.PredictedAgeGroup), seen, seen}

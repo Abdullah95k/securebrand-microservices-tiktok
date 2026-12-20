@@ -49,9 +49,10 @@ func (w *Writer) partB() bool {
 
 // personSighting is a sighting of p, or false when p names nobody tks can
 // find again (no user id and no secUid: pseudonymized) or is the
-// monitored account itself.
+// monitored account itself, or is an erased account's stand-in (negative:
+// owner D-098, nobody to find).
 func personSighting(how, in string, via int64, p *ttv1.Person, at time.Time) (sighting, bool) {
-	if p == nil || (p.UserId == nil && p.SecUid == "") || (p.UserId != nil && *p.UserId == via) {
+	if p == nil || (p.UserId == nil && p.SecUid == "") || (p.UserId != nil && (*p.UserId == via || *p.UserId < 0)) {
 		return sighting{}, false
 	}
 	return sighting{how: how, in: in, via: via, userID: p.UserId, secUID: p.SecUid, username: p.Username, at: at}, true

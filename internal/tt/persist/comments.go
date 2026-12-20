@@ -118,7 +118,9 @@ func (w *Writer) Comments(ctx context.Context, cs []*ttv1.Comment) error {
 					continue
 				}
 				rows = append(rows, commentRow(c))
-				if a := c.Author; a != nil && len(a.AuthorKey) > 0 && !c.Redacted {
+				// An erased author's stand-in (owner D-098) has no person
+				// record: nothing describes them.
+				if a := c.Author; a != nil && len(a.AuthorKey) > 0 && !c.Redacted && a.GetUserId() >= 0 {
 					seen := observed(c.Obs)
 					if prev, ok := people[string(a.AuthorKey)]; ok && prev[9].(time.Time).After(seen) {
 						continue

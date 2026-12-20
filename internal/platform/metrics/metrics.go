@@ -199,12 +199,18 @@ var (
 	FollowListsDue  = gaugeVec("follow_lists_due", "tks following and followers lists due to be read and not yet claimed, by direction (leader scheduler).", "direction")
 	FollowListState = gaugeVec("follow_lists", "tks following and followers lists by direction and state (new, ok, hidden, gone, refused) (leader scheduler).", "direction", "state")
 	// Discovery part C (M12): TikTok's discovery pages.
-	CommenterAvatars = counterVec("commenter_avatars_total", "Comment and reply authors' profile pictures (owner D-097): queued for download, or known (stored before).", "result")
-	DiscoverPages    = counterVec("discover_pages_total", "tks discovery page reads (search, hashtag, sound, feed, related pages), by source and result (ok, gone, refused, error).", "source", "result")
-	DiscoverReads    = counterVec("discover_reads_total", "tks discovery page reads that ended, by source and why they stopped (end, cap, day_cap, stuck, empty, gone, refused).", "source", "stop")
-	DiscoverPosts    = counterVec("discover_posts_total", "tks posts found on discovery pages, by source.", "source")
-	DiscoverTargets  = gaugeVec("discover_targets", "tks discovery targets (keywords, hashtags, sounds, posts, the feed) by source and state (new, ok, gone, refused) (leader scheduler).", "source", "state")
-	DiscoverDue      = gaugeVec("discover_targets_due", "tks discovery targets due to be read and not yet claimed, by source (leader scheduler).", "source")
+	// Erasure of personal data (owner D-098, lifecycle.erasure.v1).
+	ErasureRecords    = counterVec("erasure_records_total", "lifecycle.erasure.v1 records read, by outcome: recorded (a TikTok account, kept as a request), other_platform, person (no face data in tks), tombstone, invalid, conflict (a replacement ID already used for another subject).", "outcome")
+	ErasureRequests   = counterVec("erasure_requests_total", "Erasure requests the leader carried out, by mode (record: counted only; apply) and result (done, recheck, failed).", "mode", "result")
+	ErasureRows       = counterVec("erasure_rows_total", "Rows an erasure changed (apply) or would change (record), by table, action (deleted, replaced, scheduled: a stored file handed to the sweeper) and mode.", "table", "action", "mode")
+	ErasurePending    = gauge("erasure_pending", "Erasure requests recorded and not yet applied (leader scheduler).")
+	ErasureSuppressed = counterVec("erasure_suppressed_total", "Records of erased accounts the persister and the media downloader dropped (profiles, profile pictures) or rewrote to the replacement, by kind and result.", "kind", "result")
+	CommenterAvatars  = counterVec("commenter_avatars_total", "Comment and reply authors' profile pictures (owner D-097): queued for download, or known (stored before).", "result")
+	DiscoverPages     = counterVec("discover_pages_total", "tks discovery page reads (search, hashtag, sound, feed, related pages), by source and result (ok, gone, refused, error).", "source", "result")
+	DiscoverReads     = counterVec("discover_reads_total", "tks discovery page reads that ended, by source and why they stopped (end, cap, day_cap, stuck, empty, gone, refused).", "source", "stop")
+	DiscoverPosts     = counterVec("discover_posts_total", "tks posts found on discovery pages, by source.", "source")
+	DiscoverTargets   = gaugeVec("discover_targets", "tks discovery targets (keywords, hashtags, sounds, posts, the feed) by source and state (new, ok, gone, refused) (leader scheduler).", "source", "state")
+	DiscoverDue       = gaugeVec("discover_targets_due", "tks discovery targets due to be read and not yet claimed, by source (leader scheduler).", "source")
 	// tks's delay before a new post is stored (build brief §8 A2): the
 	// buckets hold the targets (median 1.5 h, 99 % in 3 h, 99.9 % in 6 h).
 	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh); backfills are not counted.",

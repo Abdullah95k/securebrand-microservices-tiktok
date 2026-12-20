@@ -240,6 +240,12 @@ config:
       enabled: false
       api_url: ""
       max_per_day: 200
+    # Erasure of personal data (owner D-098, 2026-12-20): the leader reads
+    # lifecycle.erasure.v1 (group tks-erasure; the platform holds the topic
+    # and the ACL). record keeps and counts each request and changes
+    # nothing; the master switches it to apply in gitops.
+    erasure:
+      mode: record
     cost:
       # The owner's prices and budget (2026-11-05), for tks_cost_* and
       # tksctl report.

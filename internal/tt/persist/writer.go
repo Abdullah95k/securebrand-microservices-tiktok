@@ -53,6 +53,16 @@ type Writer struct {
 	// (tt.discovery's SourceOn; docs/tiktok/discovery-plan.md §7); nil
 	// records none.
 	Sightings func(source string) bool
+	// Erasure gives erased accounts' records their replacement before a
+	// batch is written (owner D-098; internal/tt/erasure.Suppressor): their
+	// profiles and profile pictures are dropped, their ids replaced. nil
+	// rewrites nothing.
+	Erasure Rewriter
+}
+
+// Rewriter rewrites a batch before it is written (erasure.Suppressor).
+type Rewriter interface {
+	Rewrite(ctx context.Context, msgs []proto.Message) ([]proto.Message, error)
 }
 
 func (w *Writer) now() time.Time {
