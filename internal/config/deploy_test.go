@@ -157,8 +157,7 @@ func TestChartProductionConfigLoads(t *testing.T) {
   proxy:
     tiers:
       - {name: isp, kind: static_list, country: US, endpoints: ["http://user:pass@192.0.2.1:8080"]}
-      - {name: res_iq, kind: gateway, country: IQ, gateway: "http://gate.example:7000", username: u, password: p,
-         username_template: "user-{user}-country-iq-session-{session}-sessionduration-{ttl_min}", sticky_ttl: 60m}
+      - {name: tablet_iq, kind: static_list, country: IQ, endpoints: ["http://user:pass@10.99.0.2:8080"]}
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +170,8 @@ func TestChartProductionConfigLoads(t *testing.T) {
 	if _, err := Load(chartConfig(t, chart+"/values.yaml", chart+"/values-production.yaml")); err != nil {
 		t.Fatalf("values-production.yaml without the proxies file (the migrate hook): %v", err)
 	}
-	// With the file, a search or feed tier it does not define refuses to load.
+	// The tablet may not be in the file yet (owner D-096): it loads, and the
+	// search and feed reads wait (stage.DiscoverStage).
 	noIQ := filepath.Join(t.TempDir(), "proxies.yaml")
 	if err := os.WriteFile(noIQ, []byte(`tt:
   proxy:
@@ -180,9 +180,14 @@ func TestChartProductionConfigLoads(t *testing.T) {
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(chartConfig(t, chart+"/values.yaml", chart+"/values-production.yaml") + "," + noIQ); err == nil ||
-		!strings.Contains(err.Error(), "res_iq") {
-		t.Errorf("a proxies file without res_iq loaded (%v)", err)
+	if _, err := Load(chartConfig(t, chart+"/values.yaml", chart+"/values-production.yaml") + "," + noIQ); err != nil {
+		t.Errorf("a proxies file without tablet_iq: %v", err)
+	}
+	if c.TT.Discovery.Search.Tier != "tablet_iq" || c.TT.Discovery.Feed.Tier != "tablet_iq" ||
+		c.TT.Discovery.TierMaxRunning["tablet_iq"] != 1 || c.TT.Proxy.MaxIdentities["tablet_iq"] != 1 ||
+		c.TT.Proxy.IdentityRPS["tablet_iq"] != 0.2 {
+		t.Errorf("tablet: search %q feed %q running %v identities %v rps %v", c.TT.Discovery.Search.Tier, c.TT.Discovery.Feed.Tier,
+			c.TT.Discovery.TierMaxRunning, c.TT.Proxy.MaxIdentities, c.TT.Proxy.IdentityRPS)
 	}
 	if c.Kafka.SASL.Mechanism != "scram-sha-256" || len(c.Kafka.Brokers) != 2 || !c.Kafka.TLS.Enabled || !c.Redis.TLS.Enabled {
 		t.Errorf("kafka/valkey: %+v %v", c.Kafka.SASL, c.Kafka.Brokers)

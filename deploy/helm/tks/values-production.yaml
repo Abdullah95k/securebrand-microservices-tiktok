@@ -83,21 +83,22 @@ config:
     # Page loads (an identity's bootstrap: its profile page, HTML) are
     # paced on each static exit (the ISP tier), and an exit whose page load
     # is walled (a checkpoint) loads no page for 30 min, doubling up to
-    # 4 h, while its API calls go on. A precaution: the 2026-11-07 STOP's
-    # checkpoints were all on res_iq, a gateway; the ISP page loads stayed
-    # ok. gateways: true (owner D-027) gates each gateway tier as one exit:
-    # a pod starts at most one new res_iq identity per 20 min, and a
-    # checkpoint pauses new ones for 30 min doubling to 4 h. max_identities
-    # keeps a pod's res_iq identities to 2, so search and feed reuse them
-    # warm instead of bootstrapping one per task (the STOP's cause). The
-    # gate is per pod, so the fleet's rate is this times the crawler pods.
+    # 4 h, while its API calls go on. The gate is per pod, so the fleet's
+    # rate is this times the crawler pods. No residential exits (owner
+    # D-096): keyword search and the For You feed go through tablet_iq, the
+    # owner's Android tablet in Iraq on mobile data (one static exit the
+    # platform adds to the proxies file once the tablet is set up). One
+    # mobile line: one identity per pod, a request every 5 s per identity,
+    # one read at a time fleet-wide (tt.discovery.tier_max_running); a wall
+    # or challenge pauses its page loads (backoff above) and its breaker.
+    # tks never changes the exit because of a wall.
     proxy:
       page_loads:
         interval: 20m
         backoff: 30m
         max_backoff: 4h
-        gateways: true
-      max_identities: {res_iq: 2}
+      max_identities: {tablet_iq: 1}
+      identity_rps: {tablet_iq: 0.2}
     # Failures and a 1 % sample of good answers, kept for good under
     # tks/keep/ (all would also keep every other answer under tks/30d/).
     capture_raw: sample
@@ -171,11 +172,9 @@ config:
     # Discovery (owner, 2026-11-07; runbook tks-discovery.md): part B (who
     # monitored accounts mention, answer, or who comments on them) and part
     # C (hashtags, sounds and related posts on isp; keyword search and the
-    # For You feed on res_iq, TikTok's view from Iraq, T37). res_iq is
-    # residential, billed by the GB (3 GB to start): search once a day at
-    # 2 pages a keyword and the feed 4 times a day at 3 reads keep it near
-    # 1.5 GB a month (tks_proxy_bytes_total{tier="res_iq"} gives the real
-    # figure). Found accounts are checked once and those that pass join the
+    # For You feed on tablet_iq, TikTok's view from Iraq, T37; owner D-096).
+    # The tablet's SIM has about 10-20 GB a month:
+    # tks_proxy_bytes_total{tier="tablet_iq"} gives the real figure. Found accounts are checked once and those that pass join the
     # admission queue behind the owner's, paced by admission.per_hour, and
     # are then treated as the owner's accounts (D-076). Load the keyword
     # list once: tksctl discovery keywords seed.
@@ -206,15 +205,12 @@ config:
       # already wait qualified, so 50 loses no admissions.
       entry:
         max_running: 50
-      # Search and feed were off after the 2026-11-07 STOP: on res_iq, each
-      # of their tasks bootstrapped a new identity with a profile page
-      # through the residential gateway (a new exit each time), TikTok
-      # checkpointed those page loads (809 in 2 h), and each checkpoint
-      # retried on yet another identity. On again (owner D-027, "all
-      # discovery always on") with the fix above: proxy.page_loads.gateways
-      # and proxy.max_identities bootstrap at most one res_iq identity per
-      # pod per 20 min, reuse two, and pause after a checkpoint. The
-      # challenge-rate STOP (tksctl stop) still applies.
+      # Search and feed: off until the tablet is online and the master's
+      # search probe through it has passed (owner D-096); then on (owner
+      # D-027, all discovery on). While tablet_iq is missing from the
+      # proxies file their reads wait (tks_discover_pages_total
+      # result="tier_absent"). The challenge-rate STOP (tksctl stop) still
+      # applies.
       # repost (M19, owner D-047): monitored accounts' reposts tabs every
       # 7 days and each checked candidate's once, on the ISP tier.
       # xplat and handoff (owner D-027, 2026-12-20): other platforms'
@@ -223,14 +219,16 @@ config:
       # TikTok come in as the source "handoff". topic (owner D-027) reads
       # the comments of posts found by search or hashtag, once each, for
       # their commenters (tt.discovery.topics).
-      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: true, feed: true, repost: true,
+      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: false, feed: false, repost: true,
         xplat: true, handoff: true, topic: true}
+      # One read at a time on the tablet (search and feed together).
+      tier_max_running: {tablet_iq: 1}
       search:
-        tier: res_iq
+        tier: tablet_iq
         every: 24h
         max_pages: 2
       feed:
-        tier: res_iq
+        tier: tablet_iq
         every: 6h
         reads: 3
     # Facebook links in monitored accounts' bios, sent once each to the

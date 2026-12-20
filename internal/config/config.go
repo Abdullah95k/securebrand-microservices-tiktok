@@ -413,6 +413,10 @@ type Discovery struct {
 	// keywords) and analysis.candidate_score.v1 (entry checks are ordered by
 	// it); owner D-027.
 	Analysis bool `koanf:"analysis"`
+	// TierMaxRunning caps the discovery page reads running fleet-wide on
+	// the tiers it names (the search and feed tiers' sources), e.g. the
+	// owner's tablet: one read at a time (owner D-096).
+	TierMaxRunning map[string]int `koanf:"tier_max_running"`
 	// AdmitLowRelevance also admits the accounts the Iraq score did not
 	// pass (state not_iraqi), after every qualified one: they are kept and
 	// monitored, crawled last (their score puts them in the last tiers;
@@ -967,8 +971,12 @@ type Proxy struct {
 	// MaxIdentities caps a tier's live identities per pod (tier name to
 	// count; 0 or absent: the crawler's own cap), so the tasks on it reuse
 	// a few warm identities instead of bootstrapping new ones (owner D-027:
-	// search and the feed on res_iq).
+	// search and the feed on the owner's tablet, tablet_iq).
 	MaxIdentities map[string]int `koanf:"max_identities"`
+	// IdentityRPS overrides tt.identity_rps for the tiers it names (tier
+	// name to requests a second per identity, burst 1), e.g. the owner's
+	// tablet in Iraq, one mobile line (owner D-096).
+	IdentityRPS map[string]float64 `koanf:"identity_rps"`
 }
 
 // PageLoads paces page loads (HTML), the requests Facebook walls for
@@ -985,7 +993,7 @@ type PageLoads struct {
 	// new session a new exit, so its new identities' page loads (their
 	// bootstrap) are paced tier-wide and pause together after a walled one
 	// (owner D-027: the fix of the 2026-11-07 STOP, before search and the
-	// feed came back on res_iq).
+	// feed came back; now the tablet, tablet_iq).
 	Gateways bool `koanf:"gateways"`
 }
 
@@ -1449,15 +1457,10 @@ func (t TT) validate() []error {
 	if s := t.Discovery.Search; s.Every <= 0 || s.MaxPages <= 0 {
 		errs = append(errs, errors.New("tt.discovery.search: every and max_pages > 0"))
 	}
-	// The tiers come from the proxies file, which only the components that
-	// reach TikTok mount (secretFiles.components): the others (the migrate
-	// hook, api, scheduler, persister) load no tiers, so the names can only
-	// be checked where tiers are loaded.
-	for name, tier := range map[string]string{"search": t.Discovery.Search.Tier, "feed": t.Discovery.Feed.Tier} {
-		if len(t.Proxy.Tiers) > 0 && tier != "" && tier != "direct" && !slices.ContainsFunc(t.Proxy.Tiers, func(p ProxyTier) bool { return p.Name == tier }) {
-			errs = append(errs, fmt.Errorf("tt.discovery.%s.tier %q is not one of tt.proxy.tiers", name, tier))
-		}
-	}
+	// The search and feed tier may be missing from the proxies file (owner
+	// D-096: the tablet in Iraq is added once it is set up): their reads
+	// then wait and count tier_absent (stage.DiscoverStage), and the rest of
+	// tks runs.
 	for name, u := range map[string]UsedPages{"hashtags": t.Discovery.Hashtags, "sounds": t.Discovery.Sounds} {
 		if u.Every <= 0 || u.MaxPages <= 0 || u.Top < 0 || u.MinAccounts <= 0 || u.Window <= 0 {
 			errs = append(errs, fmt.Errorf("tt.discovery.%s: every, max_pages, min_accounts and window > 0; top >= 0", name))

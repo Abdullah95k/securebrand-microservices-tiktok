@@ -78,11 +78,14 @@ tt:
 
 **Known gaps.** The account cards a search shows (type 4) and account search are not read (empty from US exits, T37). The canary does not check part C's calls; a drift shows as `tks_discover_pages_total{result="error"}`. Whether a hashtag's or sound's list is served newest first or ranked is T43: re-reads may mostly see the same posts.
 
-**Search and the feed on `res_iq`** (back on 2026-12-20, owner D-027). Two settings keep them from repeating the 2026-11-07 STOP:
-- `proxy.page_loads.gateways: true` gates the gateway tier as one exit: one new identity per pod per `interval`, and after a checkpoint a pause of `backoff`, doubling.
-- `proxy.max_identities: {res_iq: 2}` keeps the identities few and reused.
+**Search and the feed on the owner's tablet** (owner D-096, 2026-12-20: no residential exits). Keyword search and the For You feed run on `tablet_iq`: the owner's Android tablet in Iraq on mobile data. The platform adds it to the proxies file as one static exit, reached over WireGuard, once the tablet is set up.
+- **Before it exists:** their reads wait. Each one is counted as `tks_discover_pages_total{result="tier_absent"}`, logged once per tier, and the rest of tks runs.
+- **Pacing:** one identity per pod (`proxy.max_identities`), a request every 5 s per identity (`proxy.identity_rps`), and one read at a time fleet-wide (`tt.discovery.tier_max_running`).
+- **Walls and challenges:** a wall pauses the exit's page loads (`proxy.page_loads` backoff) and feeds its breaker. tks never changes the exit or IP because of a wall.
+- **Data:** `tks_proxy_bytes_total{tier="tablet_iq"}` against the SIM's 10–20 GB a month.
+- **Production state:** `search` and `feed` stay off in production until the master's search probe through the tablet passes.
 
-If challenges climb anyway, the STOP (`tksctl stop`) still applies. To turn the two sources off on their own, set `search: false` and `feed: false` in `tt.discovery.sources`; queued tasks are then dropped. Metric: `tks_proxy_page_loads_deferred_total{tier="res_iq"}`.
+If challenges climb, the STOP (`tksctl stop`) still applies. To turn the two sources off on their own, set `search: false` and `feed: false` in `tt.discovery.sources`; queued tasks are then dropped.
 
 ## Part D: following and followers lists
 

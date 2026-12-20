@@ -608,6 +608,11 @@ From the kickoff research (public sources only; details and citations in [`metho
   - The analysis consumer also reads `analysis.discovered_keywords.v1` (migration 00025): each term becomes a keyword of source `discovered`, lower in trust than the list, best score searched first.
   - It is off past `expires_at` unless pinned; a newer record turns it on again, and a tombstone removes it.
   - Ambiguous terms are never searched alone.
+- **2026-12-20 (M12 build session, for the master; owner D-096):** **no residential exits: search and the feed on the owner's tablet.**
+  - `tt.discovery.search.tier` and `feed.tier` are `tablet_iq`, one static exit in Iraq on mobile data, and `res_iq` is gone from values and docs.
+  - A missing tier no longer stops the config loading: those reads wait (`tier_absent`, logged once).
+  - The tablet gets one identity per pod (`proxy.max_identities`), 0.2 requests/s per identity (`proxy.identity_rps`, new), and one read fleet-wide (`tt.discovery.tier_max_running`, new). The static exit's page-load backoff and breaker stay; tks never changes the exit after a wall.
+  - Search and feed stay off in production until the master's probe through the tablet passes.
 - **2026-12-20 (M12 build session, for the master; owner D-097):** **commenters' profile pictures.**
   - With `privacy.download_author_avatars` (on in production), each comment and reply author's avatar is queued for download. It takes the comment's `avatar_thumb`, TikTok's smallest size at about 100 px.
   - The media id comes from the picture's own key (`parse.AvatarMediaID`, as D-061), so a picture is downloaded once and again only when it changes. Ones already stored, handed over or deleted are skipped with one lookup per page.
