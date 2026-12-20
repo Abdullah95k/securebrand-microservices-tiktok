@@ -70,7 +70,12 @@ func (d *Discoverer) SeedTargets(ctx context.Context, sources []string, refresh 
 	now := d.now()
 	if on[SourceSearch] {
 		if _, err := d.DB.Exec(ctx, `INSERT INTO discovery_targets (source, key, name, origin, next_read_at)
-			SELECT 'search', k.id::text, k.term, 'keyword', $1 FROM discovery_keywords k WHERE k.enabled AND NOT k.ambiguous
+			SELECT 'search', k.id::text, k.term, 'keyword',
+				-- Discovered terms (owner D-094) after the list's, the best
+				-- score first: up to an hour later for a score of 0.
+				CASE WHEN k.source = 'discovered' THEN $1::timestamptz + make_interval(secs => 3600 * (1 - least(greatest(coalesce(k.confidence, 0), 0), 1)))
+				ELSE $1::timestamptz END
+			FROM discovery_keywords k WHERE k.enabled AND NOT k.ambiguous
 			ON CONFLICT (source, key) DO NOTHING`, now); err != nil {
 			return err
 		}

@@ -189,3 +189,115 @@ func TestKeywordFileMissing(t *testing.T) {
 		t.Fatalf("a missing keyword file: %v", err)
 	}
 }
+
+func dkRecord(t *testing.T, key string, m proto.Message) *kgo.Record {
+	t.Helper()
+	r := kvRecord(t, key, m)
+	r.Topic = "pfx." + TopicDiscoveredKeywords
+	return r
+}
+
+// Discovered keywords (owner D-094): stored as keywords of source
+// discovered, never over the owner's spelling; an older version is
+// ignored; a respelling replaces the old spelling; past expires_at the term
+// is turned off and a newer record turns it on again; pinned ones never
+// expire; a tombstone removes the term; the best score is searched first.
+func TestDiscoveredKeywords(t *testing.T) {
+	c := newCandidates(t)
+	ctx := context.Background()
+	in := &AnalysisInbox{DB: c.db}
+	now := time.Now().UTC()
+	id := contracts.KeywordID("brand-x", "en", "brandxdeal")
+	dk := &analysisv1.DiscoveredKeyword{KeywordId: id, Spelling: "brandxdeal", Group: "brand-x", Language: "en", Score: 0.9,
+		Version: 1, ExpiresAt: timestamppb.New(now.Add(48 * time.Hour))}
+	if err := in.Handle(ctx, dkRecord(t, id, dk)); err != nil {
+		t.Fatal(err)
+	}
+	row := func(q string) (string, bool) {
+		t.Helper()
+		var term string
+		var enabled bool
+		err := c.db.QueryRow(ctx, `SELECT term, enabled FROM discovery_keywords WHERE source = 'discovered' AND variant_of = $1`+q, id).Scan(&term, &enabled)
+		if err != nil {
+			return "", false
+		}
+		return term, enabled
+	}
+	if term, on := row(""); term != "brandxdeal" || !on {
+		t.Fatalf("stored: %q %v", term, on)
+	}
+	// A low-score term on the owner's spelling leaves the owner's keyword.
+	owned := &analysisv1.DiscoveredKeyword{KeywordId: "g:en:zakho", Spelling: "Zakho", Language: "en", Group: "g", Version: 1}
+	if err := in.Handle(ctx, dkRecord(t, owned.KeywordId, owned)); err != nil {
+		t.Fatal(err)
+	}
+	var source string
+	_ = c.db.QueryRow(ctx, `SELECT source FROM discovery_keywords WHERE normalized = 'zakho' AND language = 'en'`).Scan(&source)
+	if source == KeywordDiscovered {
+		t.Error("a discovered term took over the owner's spelling")
+	}
+	// An older version is ignored; a newer one respells it.
+	old := proto.Clone(dk).(*analysisv1.DiscoveredKeyword)
+	old.Spelling, old.Version = "stale", 0
+	if err := in.Handle(ctx, dkRecord(t, id, old)); err != nil {
+		t.Fatal(err)
+	}
+	if term, _ := row(""); term != "brandxdeal" {
+		t.Errorf("an older version changed it: %q", term)
+	}
+	re := proto.Clone(dk).(*analysisv1.DiscoveredKeyword)
+	re.Spelling, re.Version = "brandxdeals", 2
+	if err := in.Handle(ctx, dkRecord(t, id, re)); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = c.db.QueryRow(ctx, `SELECT count(*) FROM discovery_keywords WHERE source = 'discovered' AND variant_of = $1`, id).Scan(&n)
+	if term, _ := row(""); term != "brandxdeals" || n != 1 {
+		t.Errorf("respelled: %q, %d rows", term, n)
+	}
+	// Expiry: off past expires_at; a newer record extends it.
+	if n, err := ExpireKeywords(ctx, c.db, now.Add(72*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("expired %d, %v", n, err)
+	}
+	if _, on := row(""); on {
+		t.Error("an expired term is still on")
+	}
+	ext := proto.Clone(re).(*analysisv1.DiscoveredKeyword)
+	ext.Version, ext.ExpiresAt = 3, timestamppb.New(now.Add(30*24*time.Hour))
+	if err := in.Handle(ctx, dkRecord(t, id, ext)); err != nil {
+		t.Fatal(err)
+	}
+	if _, on := row(""); !on {
+		t.Error("an extended term stayed off")
+	}
+	pin := proto.Clone(ext).(*analysisv1.DiscoveredKeyword)
+	pin.Version, pin.Pinned, pin.ExpiresAt = 4, true, timestamppb.New(now.Add(-time.Hour))
+	if err := in.Handle(ctx, dkRecord(t, id, pin)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := ExpireKeywords(ctx, c.db, now.Add(365*24*time.Hour)); n != 0 {
+		t.Error("a pinned term expired")
+	}
+	// The best score is searched first.
+	low := &analysisv1.DiscoveredKeyword{KeywordId: "g:en:lowterm", Spelling: "lowterm", Language: "en", Group: "g", Score: 0.1, Version: 1}
+	if err := in.Handle(ctx, dkRecord(t, low.KeywordId, low)); err != nil {
+		t.Fatal(err)
+	}
+	c.d.Cfg.TT.Discovery.Enabled = true
+	c.d.Cfg.TT.Discovery.Sources = map[string]bool{SourceSearch: true}
+	if err := c.d.SeedTargets(ctx, []string{SourceSearch}, true); err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	if err := c.db.QueryRow(ctx, `SELECT t.name FROM discovery_targets t JOIN discovery_keywords k ON t.key = k.id::text
+		WHERE t.source = 'search' AND k.source = 'discovered' ORDER BY t.next_read_at LIMIT 1`).Scan(&first); err != nil || first != "brandxdeals" {
+		t.Errorf("first discovered term searched: %q, %v", first, err)
+	}
+	// A tombstone removes it.
+	if err := in.Handle(ctx, dkRecord(t, id, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if term, _ := row(""); term != "" {
+		t.Errorf("after a tombstone: %q", term)
+	}
+}

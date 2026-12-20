@@ -18,6 +18,9 @@ import (
 const (
 	TopicKeywordVariants = "analysis.keyword_variants.v1"
 	TopicCandidateScore  = "analysis.candidate_score.v1"
+	// TopicDiscoveredKeywords is analysis's discovered search terms
+	// (contracts v1.7.0; owner D-094).
+	TopicDiscoveredKeywords = "analysis.discovered_keywords.v1"
 )
 
 // AnalysisInbox applies analysis's keyword variants and candidate scores.
@@ -41,6 +44,20 @@ func (in *AnalysisInbox) Handle(ctx context.Context, rec *kgo.Record) error {
 			kv.KeywordId = string(rec.Key)
 		}
 		_, err := ApplyVariants(ctx, in.DB, &kv)
+		return err
+	case strings.HasSuffix(rec.Topic, TopicDiscoveredKeywords):
+		if rec.Value == nil {
+			// A tombstone: stop searching it.
+			return RemoveDiscovered(ctx, in.DB, string(rec.Key))
+		}
+		var dk analysisv1.DiscoveredKeyword
+		if err := proto.Unmarshal(rec.Value, &dk); err != nil {
+			return nil
+		}
+		if dk.KeywordId == "" {
+			dk.KeywordId = string(rec.Key)
+		}
+		_, err := ApplyDiscovered(ctx, in.DB, &dk, time.Now().UTC())
 		return err
 	case strings.HasSuffix(rec.Topic, TopicCandidateScore):
 		if rec.Value == nil {

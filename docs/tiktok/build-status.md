@@ -604,4 +604,8 @@ From the kickoff research (public sources only; details and citations in [`metho
   - Co-authors, people tags and Iraq trending are marked TODO(D-027) in `internal/tt/parse/posts.go` and `internal/tt/stage/discover.go`, waiting for the platform's captures.
   - Runbook: [`tks-discovery.md`](../runbooks/tks-discovery.md#the-keyword-list-and-analysiss-inputs).
 - **2026-12-20 (M12 build session, for the master):** the `keyword-list` volume is `optional: true`, so the scheduler starts before the platform creates the Secret. The loader reads no list while the file is missing (the master's suggestion).
+- **2026-12-20 (M12 build session, for the master; owner D-094, REQ-027, contracts v1.7.0):** **discovered keywords.**
+  - The analysis consumer also reads `analysis.discovered_keywords.v1` (migration 00025): each term becomes a keyword of source `discovered`, lower in trust than the list, best score searched first.
+  - It is off past `expires_at` unless pinned; a newer record turns it on again, and a tombstone removes it.
+  - Ambiguous terms are never searched alone.
 

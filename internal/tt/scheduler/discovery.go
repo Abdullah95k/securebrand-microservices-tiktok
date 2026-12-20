@@ -95,6 +95,12 @@ func (s *Discovery) Tick(ctx context.Context) error {
 	if err := s.topics(ctx); err != nil {
 		return err
 	}
+	if cfg.TT.Discovery.Analysis {
+		// Discovered keywords past their expiry stop being searched.
+		if _, err := discovery.ExpireKeywords(ctx, s.D.DB, time.Now().UTC()); err != nil {
+			return err
+		}
+	}
 	counts, err := discovery.Counts(ctx, s.D.DB)
 	if err != nil {
 		return err
