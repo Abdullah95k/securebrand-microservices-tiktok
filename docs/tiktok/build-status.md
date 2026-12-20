@@ -613,4 +613,10 @@ From the kickoff research (public sources only; details and citations in [`metho
   - A missing tier no longer stops the config loading: those reads wait (`tier_absent`, logged once).
   - The tablet gets one identity per pod (`proxy.max_identities`), 0.2 requests/s per identity (`proxy.identity_rps`, new), and one read fleet-wide (`tt.discovery.tier_max_running`, new). The static exit's page-load backoff and breaker stay; tks never changes the exit after a wall.
   - Search and feed stay off in production until the master's probe through the tablet passes.
+- **2026-12-20 (M12 build session, for the master; owner D-097):** **commenters' profile pictures.**
+  - With `privacy.download_author_avatars` (on in production), each comment and reply author's avatar is queued for download. It takes the comment's `avatar_thumb`, TikTok's smallest size at about 100 px.
+  - The media id comes from the picture's own key (`parse.AvatarMediaID`, as D-061), so a picture is downloaded once and again only when it changes. Ones already stored, handed over or deleted are skipped with one lookup per page.
+  - They are handed over as MediaRole `PROFILE_PICTURE`, owned by `tt:account:<author id>`.
+  - Media files go to TikTok's CDN directly, never through a proxy tier, so never through `tablet_iq`.
+  - Metric: `tks_commenter_avatars_total{result=queued|known}`; job counter `avatars_queued`.
 

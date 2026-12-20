@@ -199,11 +199,12 @@ var (
 	FollowListsDue  = gaugeVec("follow_lists_due", "tks following and followers lists due to be read and not yet claimed, by direction (leader scheduler).", "direction")
 	FollowListState = gaugeVec("follow_lists", "tks following and followers lists by direction and state (new, ok, hidden, gone, refused) (leader scheduler).", "direction", "state")
 	// Discovery part C (M12): TikTok's discovery pages.
-	DiscoverPages   = counterVec("discover_pages_total", "tks discovery page reads (search, hashtag, sound, feed, related pages), by source and result (ok, gone, refused, error).", "source", "result")
-	DiscoverReads   = counterVec("discover_reads_total", "tks discovery page reads that ended, by source and why they stopped (end, cap, day_cap, stuck, empty, gone, refused).", "source", "stop")
-	DiscoverPosts   = counterVec("discover_posts_total", "tks posts found on discovery pages, by source.", "source")
-	DiscoverTargets = gaugeVec("discover_targets", "tks discovery targets (keywords, hashtags, sounds, posts, the feed) by source and state (new, ok, gone, refused) (leader scheduler).", "source", "state")
-	DiscoverDue     = gaugeVec("discover_targets_due", "tks discovery targets due to be read and not yet claimed, by source (leader scheduler).", "source")
+	CommenterAvatars = counterVec("commenter_avatars_total", "Comment and reply authors' profile pictures (owner D-097): queued for download, or known (stored before).", "result")
+	DiscoverPages    = counterVec("discover_pages_total", "tks discovery page reads (search, hashtag, sound, feed, related pages), by source and result (ok, gone, refused, error).", "source", "result")
+	DiscoverReads    = counterVec("discover_reads_total", "tks discovery page reads that ended, by source and why they stopped (end, cap, day_cap, stuck, empty, gone, refused).", "source", "stop")
+	DiscoverPosts    = counterVec("discover_posts_total", "tks posts found on discovery pages, by source.", "source")
+	DiscoverTargets  = gaugeVec("discover_targets", "tks discovery targets (keywords, hashtags, sounds, posts, the feed) by source and state (new, ok, gone, refused) (leader scheduler).", "source", "state")
+	DiscoverDue      = gaugeVec("discover_targets_due", "tks discovery targets due to be read and not yet claimed, by source (leader scheduler).", "source")
 	// tks's delay before a new post is stored (build brief §8 A2): the
 	// buckets hold the targets (median 1.5 h, 99 % in 3 h, 99.9 % in 6 h).
 	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh); backfills are not counted.",

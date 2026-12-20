@@ -59,6 +59,13 @@ config:
     raw_rest_prefix: "tks/30d/"
     # Dumps under tks/postgres/ in S3_BUCKET_BACKUPS (the backup job).
     backup_prefix: "tks/"
+  # Commenters' and reply authors' profile pictures (owner D-097): each
+  # downloaded once per picture (the smallest size, about 100 px) and handed
+  # over as MediaRole PROFILE_PICTURE owned by the author's account, as
+  # monitored accounts' are (D-061). Media files go to TikTok's CDN
+  # directly, never through a proxy tier.
+  privacy:
+    download_author_avatars: true
   # The account score sets each monitored account's tier (T0 best to T3)
   # from reach, relevance and activity, so the budget slows the lowest
   # tiers first and a backlog runs the best accounts first (owner D-027).

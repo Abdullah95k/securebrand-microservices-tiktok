@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"errors"
+	"google.golang.org/protobuf/proto"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/fakett"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/session"
 	ttclient "github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/client"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/parse"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/task"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/topics"
@@ -498,5 +500,84 @@ func TestCommentsPageGone(t *testing.T) {
 	states, _ := h.d.Jobs.Posts(ctx, "gone")
 	if len(states) != 1 || states[0].State != jobs.PostSkipped {
 		t.Errorf("post states %+v, want skipped", states)
+	}
+}
+
+// Commenters' profile pictures (owner D-097): with
+// privacy.download_author_avatars, each comment and reply author's avatar
+// is queued once per picture (its id from the picture's key), owned by the
+// author, whether or not media downloads are on; pictures already stored
+// are not queued again.
+func TestCommenterAvatars(t *testing.T) {
+	h := commentHarness(t, tttest.Options{Faults: signedComments,
+		Spec: fakett.Spec{Seed: 7, Accounts: 2, PostsPerAccount: 2, PostSpacing: 20 * time.Hour, MaxComments: 6}}, &testSigner{})
+	accs := h.env.World.Accounts()
+	avatars := func(job string, owner int64) map[int64]string {
+		t.Helper()
+		out := map[int64]string{}
+		for _, m := range records(h, topics.TaskMedia, job, func() *tkstaskv1.Task { return &tkstaskv1.Task{} }) {
+			if mm := m.GetMedia().GetMedia(); mm.Kind == ttv1.MediaKind_MEDIA_KIND_AVATAR && mm.GetUserId() != owner {
+				if prev, ok := out[mm.GetUserId()]; ok && prev != mm.MediaId {
+					t.Errorf("author %d: two pictures in one read", mm.GetUserId())
+				}
+				out[mm.GetUserId()] = mm.MediaId
+			}
+		}
+		return out
+	}
+	h.check("avatars-off", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+accs[0].Username))
+	if n := len(avatars("avatars-off", accs[0].UID)); n != 0 {
+		t.Fatalf("%d commenter avatars with the switch off", n)
+	}
+	h.d.Cfg.Privacy.DownloadAuthorAvatars = true
+	acc := accs[1]
+	h.check("avatars-on", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
+	got := avatars("avatars-on", acc.UID)
+	n := 0
+	for _, p := range acc.Posts {
+		for _, c := range p.Comments {
+			if c.Author.UID == acc.UID {
+				continue
+			}
+			n++
+			if got[c.Author.UID] == "" {
+				t.Errorf("commenter %d: no avatar queued", c.Author.UID)
+			}
+		}
+	}
+	if n == 0 {
+		t.Skip("the seed made no commenters")
+	}
+
+	// A picture already stored is not queued again; a new one is.
+	ctx := context.Background()
+	author := &ttv1.Person{UserId: proto.Int64(9001), AvatarUrl: "https://p16.example/tos-avt/abc~tplv-x:100:100.jpeg?x-expires=1"}
+	cbs := []parse.CommentBundle{{Comment: &ttv1.Comment{CommentId: 1, Author: author}}}
+	queue := func() int64 {
+		t.Helper()
+		b := h.d.Producer.NewBatch()
+		n, err := h.d.authorAvatars(ctx, b, &tkstaskv1.Task{JobId: "avatars-direct"}, emit.Source{JobID: "avatars-direct"}, cbs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Wait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := queue(); n != 1 {
+		t.Fatalf("a new picture: %d queued", n)
+	}
+	id := parse.AvatarMediaID(9001, author.AvatarUrl)
+	if _, err := h.d.DB.Exec(ctx, `INSERT INTO media (media_id, source_media_id, kind, variant, status)
+		VALUES ($1::uuid, $1, 'avatar', 'original', 'ready')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := queue(); n != 0 {
+		t.Errorf("a stored picture queued again (%d)", n)
+	}
+	author.AvatarUrl = "https://p16.example/tos-avt/def~tplv-x:100:100.jpeg?x-expires=2"
+	if n := queue(); n != 1 {
+		t.Errorf("a changed picture: %d queued", n)
 	}
 }
