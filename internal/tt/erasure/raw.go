@@ -3,17 +3,19 @@ package erasure
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/klauspost/compress/zstd"
 	"github.com/minio/minio-go/v7"
 	"golang.org/x/sync/errgroup"
@@ -26,8 +28,9 @@ import (
 // RawStore is where the crawlers keep raw answers (internal/crawl/rawsink):
 // failures and a sample of the good ones, for good, as compressed JSON
 // lines. An answer that names an erased account, by id, secUid or handle,
-// is deleted from it: the line goes, and the object with it when nothing is
-// left.
+// is rewritten in place (target.cut): the person goes, everything else stays.
+// One that can't be cleaned is deleted, and the object with it when nothing
+// is left.
 type RawStore struct {
 	S3     *minio.Client
 	Bucket string
@@ -42,8 +45,8 @@ type RawStore struct {
 // some 8 MB unpacked, and the leader has little memory.
 const rawBudget = 2 << 20
 
-// Clean deletes the answers naming any of the subjects from the objects
-// changed since a time (zero: all), and counts each subject's in raw.
+// Clean cleans the answers naming any of the subjects in the objects
+// changed since a time (zero: all), and counts each subject's.
 func (r *RawStore) Clean(ctx context.Context, ds []*passed, since time.Time) error {
 	if r == nil || len(ds) == 0 {
 		return nil
@@ -51,9 +54,10 @@ func (r *RawStore) Clean(ctx context.Context, ds []*passed, since time.Time) err
 	if slices.Contains(r.Prefixes, "") {
 		return errors.New("erasure: raw answers need a key prefix: the bucket is shared")
 	}
-	who := make([]needles, len(ds))
+	who, targets := make([]needles, len(ds)), make([]*target, len(ds))
 	for i, d := range ds {
 		who[i] = newNeedles(d.p.userID, d.names)
+		targets[i] = newTarget(d.p.userID, d.names, d.p.entry)
 	}
 	workers := r.Workers
 	if workers <= 0 {
@@ -79,7 +83,7 @@ func (r *RawStore) Clean(ctx context.Context, ds []*passed, since time.Time) err
 					return err
 				}
 				defer budget.Release(size)
-				err := r.cleanObject(ctx, key, who, ds)
+				err := r.cleanObject(ctx, key, who, targets, ds)
 				if c := read.Add(1); c%50_000 == 0 {
 					slog.Info("erasure: reading raw answers", "objects", c)
 				}
@@ -90,7 +94,7 @@ func (r *RawStore) Clean(ctx context.Context, ds []*passed, since time.Time) err
 	return errors.Join(g.Wait(), listErr)
 }
 
-func (r *RawStore) cleanObject(ctx context.Context, key string, who []needles, ds []*passed) error {
+func (r *RawStore) cleanObject(ctx context.Context, key string, who []needles, targets []*target, ds []*passed) error {
 	fail := func(err error) error { return fmt.Errorf("erasure: raw answers: %w", err) }
 	o, err := r.S3.GetObject(ctx, r.Bucket, key, minio.GetObjectOptions{})
 	if err != nil {
@@ -110,17 +114,24 @@ func (r *RawStore) cleanObject(ctx context.Context, key string, who []needles, d
 		return fail(err)
 	}
 	var kept [][]byte
-	found := make([]int64, len(who))
+	rewritten, deleted := make([]int64, len(who)), make([]int64, len(who))
 	changed := false
 	for _, line := range bytes.SplitAfter(body, []byte("\n")) {
-		keep := len(line) > 0
 		for i, w := range who {
-			if w.in(line) {
-				found[i]++
-				keep, changed = false, true
+			if len(line) == 0 || !w.in(line) {
+				continue
+			}
+			out, did := targets[i].cut(line)
+			if !did {
+				continue // named only in text someone wrote
+			}
+			if line, changed = out, true; out == nil {
+				deleted[i]++
+			} else {
+				rewritten[i]++
 			}
 		}
-		if keep {
+		if len(line) > 0 {
 			kept = append(kept, line)
 		}
 	}
@@ -139,8 +150,9 @@ func (r *RawStore) cleanObject(ctx context.Context, key string, who []needles, d
 	if err != nil {
 		return fail(err)
 	}
-	for i, n := range found {
-		atomic.AddInt64(&ds[i].raw, n)
+	for i := range ds {
+		atomic.AddInt64(&ds[i].rawRewritten, rewritten[i])
+		atomic.AddInt64(&ds[i].rawDeleted, deleted[i])
 	}
 	return nil
 }
@@ -207,50 +219,125 @@ func whole(line []byte, ts [][]byte, same func(byte) bool) bool {
 	return false
 }
 
-var numbers = regexp.MustCompile(`[0-9]{4,19}`)
+// nameKey is the keyed hash a handle ("u:...") or secUid ("sec:...") of an
+// erased account is remembered by.
+func nameKey(secret []byte, ref string) []byte {
+	h := hmac.New(sha256.New, secret)
+	_, _ = h.Write([]byte("erased-name|" + ref))
+	return h.Sum(nil)
+}
 
-// RawLines returns the captured answers that name no erased account
-// (rawsink.Sink.Filter): tt.erasures knows the erased only by their keyed
-// hash, so every number in a line is hashed and looked up.
+// rememberNames keeps the hashes of the subject's handles and secUids.
+func (a *Applier) rememberNames(ctx context.Context, tx pgx.Tx, refs []string, standIn int64) error {
+	var keys [][]byte
+	for _, r := range refs {
+		if strings.HasPrefix(r, "u:") || strings.HasPrefix(r, "sec:") {
+			keys = append(keys, nameKey(a.Secret, r))
+		}
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO erased_names (name_key, stand_in_user_id)
+		SELECT DISTINCT k, $2::bigint FROM unnest($1::bytea[]) AS k
+		ON CONFLICT (name_key) DO UPDATE SET stand_in_user_id = EXCLUDED.stand_in_user_id`, keys, standIn)
+	return err
+}
+
+// RawLines cleans captured answers before they are kept
+// (rawsink.Sink.Filter), as RawStore does those kept before. tt knows the
+// erased only by keyed hashes, so every id, handle and secUid in a line is
+// hashed and looked up.
 func (s *Suppressor) RawLines(ctx context.Context, lines [][]byte) ([][]byte, error) {
-	var any bool
-	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM erasures WHERE applied_at IS NOT NULL)`).Scan(&any); err != nil {
+	var some bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM erasures WHERE applied_at IS NOT NULL)`).Scan(&some); err != nil {
 		return nil, fmt.Errorf("erasure: lookup: %w", err)
 	}
-	if !any {
+	if !some {
 		return lines, nil
 	}
-	hashed := map[string][]byte{}
-	for _, l := range lines {
-		for _, n := range numbers.FindAll(l, -1) {
-			if _, ok := hashed[string(n)]; !ok {
-				if id, err := strconv.ParseInt(string(n), 10, 64); err == nil {
-					hashed[string(n)] = emit.AuthorKey(s.Secret, id)
-				}
+	refs := make([]map[string]bool, len(lines))
+	ids, names := map[string]string{}, map[string]string{} // hash -> ref
+	for i, l := range lines {
+		refs[i] = map[string]bool{}
+		if v, err := decodeJSON(l); err == nil {
+			named(v, "", refs[i])
+		}
+		for r := range refs[i] {
+			if n, ok := strings.CutPrefix(r, "id:"); !ok {
+				names[string(nameKey(s.Secret, r))] = r
+			} else if id, err := strconv.ParseInt(n, 10, 64); err == nil && id > 0 {
+				ids[string(emit.AuthorKey(s.Secret, id))] = r
 			}
 		}
 	}
-	keys := make([][]byte, 0, len(hashed))
-	for _, k := range hashed {
-		keys = append(keys, k)
+	erased := map[string]Entry{} // ref -> account
+	byID, err := s.lookup(ctx, hashes(ids))
+	if err != nil {
+		return nil, err
 	}
-	erased, err := s.lookup(ctx, keys)
-	if err != nil || len(erased) == 0 {
-		return lines, err
+	for k, e := range byID {
+		erased[ids[k]] = e
 	}
-	var ids [][]byte
-	for n, k := range hashed {
-		if _, ok := erased[string(k)]; ok {
-			ids = append(ids, []byte(n))
+	rows, err := s.DB.Query(ctx, `SELECT n.name_key, e.replacement_id, e.stand_in_user_id, e.stand_in_key
+		FROM erased_names n JOIN erasures e ON e.stand_in_user_id = n.stand_in_user_id
+		WHERE n.name_key = ANY($1) AND e.applied_at IS NOT NULL`, hashes(names))
+	if err != nil {
+		return nil, fmt.Errorf("erasure: lookup: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k []byte
+		var e Entry
+		if err := rows.Scan(&k, &e.ReplacementID, &e.StandIn, &e.StandInKey); err != nil {
+			return nil, err
 		}
+		erased[names[string(k)]] = e
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	out := make([][]byte, 0, len(lines))
-	for _, l := range lines {
-		if names(l, ids) {
-			metrics.ErasureSuppressed.WithLabelValues("raw_answer", "dropped").Inc()
-			continue
+	for i, l := range lines {
+		targets := map[int64]*target{}
+		for r := range refs[i] {
+			e, ok := erased[r]
+			if !ok {
+				continue
+			}
+			t := targets[e.StandIn]
+			if t == nil {
+				t = &target{entry: e}
+				targets[e.StandIn] = t
+			}
+			switch how, v, _ := strings.Cut(r, ":"); how {
+			case "id":
+				t.id = v
+			case "sec":
+				t.secs = append(t.secs, v)
+			case "u":
+				t.handles = append(t.handles, v)
+			}
 		}
-		out = append(out, l)
+		for _, t := range targets {
+			c, did := t.cut(l)
+			if !did {
+				continue
+			}
+			if l = c; l == nil {
+				metrics.ErasureSuppressed.WithLabelValues("raw_answer", "dropped").Inc()
+				break
+			}
+			metrics.ErasureSuppressed.WithLabelValues("raw_answer", "rewritten").Inc()
+		}
+		if l != nil {
+			out = append(out, l)
+		}
 	}
 	return out, nil
+}
+
+func hashes(m map[string]string) [][]byte {
+	out := make([][]byte, 0, len(m))
+	for k := range m {
+		out = append(out, []byte(k))
+	}
+	return out
 }

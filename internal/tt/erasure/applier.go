@@ -213,8 +213,9 @@ func (a *Applier) apply(ctx context.Context) error {
 		}
 		err := a.Raw.Clean(ctx, group, since)
 		for _, d := range group {
-			if d.raw > 0 {
-				d.ch.Counts.add("raw_answers", "deleted", d.raw)
+			if d.rawRewritten+d.rawDeleted > 0 {
+				d.ch.Counts.add("raw_answers", "replaced", d.rawRewritten)
+				d.ch.Counts.add("raw_answers", "deleted", d.rawDeleted)
 				if _, e := a.DB.Exec(ctx, `UPDATE erasures SET held = true WHERE subject_key = $1`, d.p.key); e != nil {
 					err = errors.Join(err, e)
 				}
@@ -238,9 +239,11 @@ type passed struct {
 	p     pending
 	ch    *Changes
 	first bool
-	// names are the secUids and handles held of the subject so far.
+	// names are the secUids, handles and nicknames held of the subject so
+	// far (sec:, u:, nick:).
 	names []string
-	raw   int64
+	// The saved answers rewritten without the subject, and those deleted.
+	rawRewritten, rawDeleted int64
 }
 
 // pass changes the subject's rows and sends them again. nil: a recheck
@@ -263,6 +266,9 @@ func (a *Applier) pass(ctx context.Context, p pending) (*passed, error) {
 		}
 		// Kept with the change itself: a pass that fails after this finds
 		// nothing left to change the next time.
+		if err := a.rememberNames(ctx, tx, d.ch.Refs, p.entry.StandIn); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `UPDATE erasures SET held = held OR $2,
 				pending_names = ARRAY(SELECT DISTINCT unnest(coalesce(pending_names, '{}') || $3::text[]))
 			WHERE subject_key = $1 RETURNING pending_names`, p.key, d.ch.Counts.Total() > 0, d.ch.Refs).Scan(&d.names)

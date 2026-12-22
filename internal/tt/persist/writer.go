@@ -486,7 +486,8 @@ func (w *Writer) Media(ctx context.Context, ms []*ttv1.Media) error {
 			ON CONFLICT (media_id) DO UPDATE SET source_url = EXCLUDED.source_url,
 				source_expires_at = EXCLUDED.source_expires_at, width = COALESCE(EXCLUDED.width, t.width),
 				height = COALESCE(EXCLUDED.height, t.height), duration_ms = COALESCE(EXCLUDED.duration_ms, t.duration_ms),
-				bitrate = COALESCE(EXCLUDED.bitrate, t.bitrate), mime = COALESCE(EXCLUDED.mime, t.mime)
+				bitrate = COALESCE(EXCLUDED.bitrate, t.bitrate), mime = COALESCE(EXCLUDED.mime, t.mime),
+				user_id = COALESCE(t.user_id, EXCLUDED.user_id)
 			WHERE t.source_url IS DISTINCT FROM EXCLUDED.source_url AND t.status NOT IN ('deleted', 'expired')`)
 		n = tag.RowsAffected()
 		return err

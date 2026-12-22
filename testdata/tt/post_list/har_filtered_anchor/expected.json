@@ -710,7 +710,6 @@
           "media_id": "f5968be8-d6ca-5a52-99f3-1a752b22a39f",
           "kind": "MEDIA_KIND_MUSIC_COVER",
           "variant": "original",
-          "user_id": "256017779695187734",
           "music_id": "7630257870427083596",
           "source_url": "https://p77-sg.tiktokcdn.com/scrubbed/f0d210059304.jpeg",
           "post_created_at": "2026-10-28T13:26:55Z"
@@ -1130,7 +1129,6 @@
           "media_id": "fdab6fa2-29cc-57e3-b0b5-a2e7c6ab760d",
           "kind": "MEDIA_KIND_MUSIC_COVER",
           "variant": "original",
-          "user_id": "256017779695187734",
           "music_id": "7689928910529429159",
           "source_url": "https://p16-common-sign.tiktokcdn.com/scrubbed/85bae7ee2354.jpeg?x-expires=1793653200",
           "source_expires_at": "2026-11-02T21:00:00Z",
