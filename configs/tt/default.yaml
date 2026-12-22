@@ -154,6 +154,20 @@ tt:
   # Facebook links in monitored accounts' bios, sent once each to the
   # Facebook collector (owner D-065; internal/tt/fbdisc). Off by default;
   # the key comes from a Secret (TKS_TT__FACEBOOK_DISCOVERY__API_KEY).
+  # HOT accounts (owner D-088; internal/tt/hot): the accounts clients
+  # watch, asked for on registry.account_request.v1 (group
+  # tks-tt-account-requests). Their list is read every interval, back to
+  # the last comment window; a post's comments are read again when its
+  # count grew: under 48 h at each check, to 72 h every 3 h, then
+  # tt.freshness.comment_windows. Past max_accounts the rest stay on the
+  # normal schedule (alert TksHotAccountsOverCap).
+  hot:
+    enabled: false
+    max_accounts: 300
+    interval: 45m
+    comment_windows:
+      - {max_age: 48h, interval: 5m}   # below the interval: each check
+      - {max_age: 72h, interval: 3h}
   # Erasure of personal data (owner D-098; internal/tt/erasure): the
   # leader reads lifecycle.erasure.v1 (group tks-erasure). record keeps and
   # counts each request without changing anything; apply carries it out

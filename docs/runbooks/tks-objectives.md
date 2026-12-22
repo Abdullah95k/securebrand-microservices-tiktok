@@ -49,6 +49,26 @@ FROM tt.posts WHERE first_mode IN ('incremental', 'refresh') AND stored_at > now
 2. The persister behind: `tks:leader:kafka_consumer_lag{group="tks-tt-persister"}`.
 3. Scheduled posts: on some accounts a post's id is made 1.5–2.7 h before it goes public (C2), and `createTime` is when it went public, so the delay counts from then. If late posts have a `createTime` close to their id's time (the top 32 bits, T8), TikTok is dating them by the id instead: note it in the findings, since such posts cannot be stored within 3 h of `createTime`.
 
+## HOT accounts
+
+The accounts clients watch get a faster schedule (owner D-088), so a new post is found within an hour. The platform asks for it on `registry.account_request.v1` (`ACTION_UPDATE`, `TIER_HOT`), once a day per account; any other tier puts the account back. `tt.hot.enabled` switches it on.
+
+| | HOT (`tt.hot`) | Normal |
+|---|---|---|
+| List check | every 45 min, back to 72 h | every 2 h 45 min, the newest page |
+| Comments, post under 48 h | each check, if the count grew | every 6 h |
+| Comments, 48 to 72 h | every 3 h, if it grew | daily |
+| Comments, older | as normal | `tt.freshness.comment_windows` |
+
+- `tks_hot_accounts{state}` (the leader): `active` are on the HOT schedule, `over_cap` were asked for past `tt.hot.max_accounts` and stay on the normal one.
+- `tks_account_requests_total{outcome}`: what the requests did. `unchanged` is the daily repeat; `unknown` is an account not on tks's schedule, which is passed over.
+- HOT requests a day: `sum by (accounts) (increase(tks_account_read_requests_total[1d]))`.
+- A post's age when stored: `histogram_quantile(0.95, sum by (le, accounts) (rate(tks_hot_post_store_delay_seconds_bucket[1d])))`.
+
+**Which accounts are HOT is confidential.** It is only in `tt.account_schedule` (`hot`, `hot_requested_at`), never in the logs or the API. Don't paste it into tickets.
+
+**`TksHotAccountsOverCap`** (any account past the cap for 15 min): raise `tt.hot.max_accounts` if the exits and signer pages allow it, or have the platform ask for fewer. The accounts asked for first keep their place.
+
 ## A5: cost per account per day
 
 **Target:** at most the owner's budget per account a day (D9; `tt.cost.budget_per_account_usd`, $0.0019 on 2026-11-05: C4's estimate of about $0.00126 plus 50 %), with an alert at 90 % of it. **Over the budget, backfills pause and checks go on** (owner, 2026-11-05).

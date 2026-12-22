@@ -577,3 +577,37 @@ func TestUnchangedAuthorNotLocked(t *testing.T) {
 		t.Errorf("the unchanged author's row was locked or updated by the second batch (xmax %s)", x)
 	}
 }
+
+// With tt.hot on, a new post's delay is also recorded for HOT accounts and
+// the rest apart (owner D-088); a post read again is not new.
+func TestHotPostDelay(t *testing.T) {
+	w := newWriter(t)
+	ctx := context.Background()
+	p1, p2 := post(1, time.Now(), 10, nil), post(2, time.Now(), 10, nil)
+	p2.UserId = 7002
+	if _, err := ttstore.EnsurePartitions(ctx, w.DB, p1.CreatedAt.AsTime(), storeWindow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.DB.Exec(ctx, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, hot)
+		VALUES ('u:a', 7001, 9900, now(), true), ('u:b', 7002, 9900, now(), false)`); err != nil {
+		t.Fatal(err)
+	}
+	count := func(accounts string) uint64 {
+		var m dto.Metric
+		if err := metrics.HotPostStoreDelay.WithLabelValues(accounts).(prometheus.Histogram).Write(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m.GetHistogram().GetSampleCount()
+	}
+	hot, rest := count("hot"), count("rest")
+	w.Hot = true
+	for range 2 {
+		p1.Obs.Mode, p2.Obs.Mode = commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL, commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL
+		if err := w.Posts(ctx, []*ttv1.Post{p1, p2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h, r := count("hot")-hot, count("rest")-rest; h != 1 || r != 1 {
+		t.Errorf("%d HOT delays and %d of the rest, want 1 and 1", h, r)
+	}
+}

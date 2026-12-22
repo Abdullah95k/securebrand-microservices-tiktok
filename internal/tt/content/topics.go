@@ -31,6 +31,9 @@ const (
 	// TopicErasure carries the erasure requests tks reads (owner D-098,
 	// contracts v1.8.0; internal/tt/erasure).
 	TopicErasure = "lifecycle.erasure.v1"
+	// TopicAccountRequest carries the platform's account requests tks reads
+	// (owner D-088; internal/tt/hot).
+	TopicAccountRequest = "registry.account_request.v1"
 )
 
 // Topics lists the content.* topics the persister publishes on.
@@ -40,7 +43,7 @@ var Topics = []string{topicAccount, topicAccountSnapshot, topicPost, topicCommen
 // persister's, the media hand-off's, coverage and candidates. The platform
 // makes them in production; tests and the local stack make them here.
 var AllTopics = append(append([]string{}, Topics...),
-	TopicMediaReady, TopicMediaProcessed, TopicMediaDeleted, TopicCoverage, TopicCandidate, TopicErasure)
+	TopicMediaReady, TopicMediaProcessed, TopicMediaDeleted, TopicCoverage, TopicCandidate, TopicErasure, TopicAccountRequest)
 
 // Headers (the contract's README §11): the full message name and the
 // contract's version.

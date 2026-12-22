@@ -641,3 +641,10 @@ From the kickoff research (public sources only; details and citations in [`metho
   - `signer`: `TksSignerUnreachable`.
   - `crawler-account`: `TksAccountUncheckedLong`, `TksAccountRefreshOverdue`, `TksChecksMissingWindow`.
   - `crawler-account`, `crawler-post` and `crawler-thread` together: `TksOnDemandLag`.
+- **2026-12-22 (M12 build session, for the master; owner D-088):** **HOT accounts: the ones clients watch, checked every 45 minutes** (`tt.hot`, off). Runbook: [HOT accounts](../runbooks/tks-objectives.md#hot-accounts).
+  - The leader reads `registry.account_request.v1` (group `tks-tt-account-requests`). `ACTION_UPDATE` with `TIER_HOT` marks a scheduled account, and any other tier unmarks it. A repeat changes nothing, an unknown account is counted and passed over, and other actions are ignored.
+  - `account_schedule.hot` (migration `00027`) holds the mark. `interval_seconds` stays the account's own, so leaving HOT restores it.
+  - At most `max_accounts` (300) are HOT, the first asked first. Alert: `TksHotAccountsOverCap`.
+  - A HOT check reads the list back to 72 h. A normal check stops at the first page, which would miss comment growth on a busy account's younger posts.
+  - A due metrics walk no longer costs a HOT account its check: the check runs beside it at the next planner tick.
+  - **Fixed for every account:** a walk or backfill that ended after a check had started beside it was never recorded, so it was due again at once. It is recorded now.

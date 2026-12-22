@@ -91,6 +91,7 @@ type due struct {
 	maxPosts *int64
 	lastJob  *uuid.UUID
 	walks    []byte
+	hot      bool // on tt.hot's schedule now
 }
 
 // Tick admits the new accounts paced admission lets start (tt.admission:
@@ -122,23 +123,30 @@ func (p *Planner) Tick(ctx context.Context) error {
 			WHERE enabled AND admitted_at IS NOT NULL AND next_run_at <= $5 AND (paused_until IS NULL OR paused_until < $5)
 			-- The best tiers first when more are due than a tick takes (the
 			-- account score sets tier; owner D-027).
-			ORDER BY tier, next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED
+			-- HOT accounts before all (owner D-088).
+			ORDER BY (hot AND $6::boolean) DESC, tier, next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED
+		), i AS (
+			-- A HOT account's interval; its own is kept for when it leaves.
+			SELECT account_ref, hot AND $6::boolean AS hot,
+				CASE WHEN hot AND $6::boolean THEN least(interval_seconds, $7::int) ELSE interval_seconds END AS secs
+			FROM account_schedule JOIN d USING (account_ref)
 		)
 		UPDATE account_schedule s SET
-			next_run_at = $5::timestamptz + make_interval(secs => s.interval_seconds
-				* least(power(2, s.consecutive_failures), 2592000.0 / s.interval_seconds)
+			next_run_at = $5::timestamptz + make_interval(secs => i.secs
+				* least(power(2, s.consecutive_failures), 2592000.0 / i.secs)
 				* CASE WHEN s.tier = ANY($3::text[]) THEN $4::float8 ELSE 1.0 END
 				* (1 + (random() * 2 - 1) * $2)),
 			last_run_at = $5
-		FROM d WHERE s.account_ref = d.account_ref
-		RETURNING s.account_ref, s.tier, s.options, s.max_age_days, s.max_posts, s.last_job_id, s.walks`,
-		p.Cfg.Scheduler.PlannerBatch, p.Cfg.Scheduler.Jitter, stretchTiers, stretch, p.now())
+		FROM i WHERE s.account_ref = i.account_ref
+		RETURNING s.account_ref, s.tier, s.options, s.max_age_days, s.max_posts, s.last_job_id, s.walks, i.hot`,
+		p.Cfg.Scheduler.PlannerBatch, p.Cfg.Scheduler.Jitter, stretchTiers, stretch, p.now(),
+		p.Cfg.TT.Hot.Enabled, int(p.Cfg.TT.Hot.Interval.Seconds()))
 	if err != nil {
 		return err
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
 		var d due
-		return d, r.Scan(&d.ref, &d.tier, &d.options, &d.maxAge, &d.maxPosts, &d.lastJob, &d.walks)
+		return d, r.Scan(&d.ref, &d.tier, &d.options, &d.maxAge, &d.maxPosts, &d.lastJob, &d.walks, &d.hot)
 	})
 	if err != nil {
 		return err
@@ -239,7 +247,11 @@ func (p *Planner) Tick(ctx context.Context) error {
 		case history:
 			metrics.PlannerSlots.WithLabelValues("check_beside_history").Inc()
 		}
-		if _, err := p.DB.Exec(ctx, `UPDATE account_schedule SET last_job_id = $2 WHERE account_ref = $1`, d.ref, j.ID); err != nil {
+		// A walk stands in for its check from the backfill lane, where it can
+		// wait for hours: a HOT account's check runs beside it at the next tick.
+		if _, err := p.DB.Exec(ctx, `UPDATE account_schedule SET last_job_id = $2,
+			next_run_at = CASE WHEN $3 THEN least(next_run_at, $4::timestamptz) ELSE next_run_at END WHERE account_ref = $1`,
+			d.ref, j.ID, d.hot && req.Mode == dispatch.ModeRefresh, p.now()); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,106 @@
+package scheduler
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
+)
+
+// A HOT account's checks come every tt.hot.interval, the others' and, with
+// tt.hot off, its own every interval_seconds (owner D-088).
+func TestPlannerHotInterval(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	e.cfg.Scheduler.Jitter = 0
+	p := &Planner{DB: e.db, Dispatch: e.disp, Cfg: e.cfg, Now: func() time.Time { return now }}
+	e.exec(t, `INSERT INTO account_schedule (account_ref, interval_seconds, next_run_at, admitted_at, hot, tier) VALUES
+		('u:hot', 9900, $1, $1, true, 'T3'), ('u:short', 1800, $1, $1, true, 'T3'), ('u:rest', 9900, $1, $1, false, 'T0')`, now)
+	next := func(ref string) time.Duration {
+		t.Helper()
+		var at time.Time
+		if err := e.db.QueryRow(ctx, `SELECT next_run_at FROM account_schedule WHERE account_ref = $1`, ref).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at.Sub(now)
+	}
+	for _, on := range []bool{true, false} {
+		e.cfg.TT.Hot.Enabled = on
+		e.exec(t, `DELETE FROM jobs`)
+		e.exec(t, `UPDATE account_schedule SET next_run_at = $1, last_job_id = NULL`, now)
+		if on {
+			// More due than a tick takes: HOT first, whatever the tier.
+			e.cfg.Scheduler.PlannerBatch = 2
+			if err := p.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if next("u:rest") != 0 {
+				t.Error("a T0 account went before a HOT one")
+			}
+			e.cfg.Scheduler.PlannerBatch = 100
+		}
+		if err := p.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]time.Duration{"u:hot": 45 * time.Minute, "u:short": 30 * time.Minute, "u:rest": 9900 * time.Second}
+		if !on {
+			want["u:hot"] = 9900 * time.Second
+		}
+		for ref, w := range want {
+			if got := next(ref); got != w {
+				t.Errorf("tt.hot %v: %s next in %v, want %v", on, ref, got, w)
+			}
+		}
+	}
+}
+
+// A metrics walk takes a check's slot from the backfill lane. A HOT
+// account's check does not wait for it: it runs beside the walk at the next
+// tick. The walk still counts when it ends, though it is no longer the
+// account's last job, so it is not due again.
+func TestHotCheckBesideWalk(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	e.cfg.TT.Hot.Enabled = true
+	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status, profile_refreshed_at, page_read_at)
+		VALUES (70, 'SEC70', 'hot', '\x01', 'active', now(), now())`)
+	e.exec(t, `INSERT INTO account_usernames VALUES (70, 'hot', now(), now())`)
+	e.exec(t, `INSERT INTO crawl_cursors (scope_type, scope_id, state) VALUES ('account_list', 70, 'complete')`)
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, hot)
+		VALUES ('u:hot', 70, 9900, $1, $1, true)`, now)
+	p := &Planner{DB: e.db, Dispatch: e.disp, Cfg: e.cfg, Now: func() time.Time { return now }}
+	last := func() (id uuid.UUID, mode string, params []byte) {
+		t.Helper()
+		if err := p.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.db.QueryRow(ctx, `SELECT j.job_id, j.mode, j.params FROM account_schedule s JOIN jobs j ON j.job_id = s.last_job_id`).
+			Scan(&id, &mode, &params); err != nil {
+			t.Fatal(err)
+		}
+		return id, mode, params
+	}
+	walk, mode, params := last()
+	if mode != dispatch.ModeRefresh {
+		t.Fatalf("first job %s, want the due walk", mode)
+	}
+	if _, mode, _ = last(); mode != dispatch.ModeIncremental {
+		t.Fatalf("next tick's job %s, want the check beside the walk", mode)
+	}
+	f := &Finalizer{DB: e.db, Cfg: e.cfg, Now: func() time.Time { return now.Add(time.Hour) }}
+	if err := f.schedule(ctx, walk, "completed", dispatch.ModeRefresh, params, now, &dispatch.Account{UserID: 70, Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	if err := e.db.QueryRow(ctx, `SELECT walks FROM account_schedule`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if w, due := DueWalk(e.cfg.TT.Freshness.MetricsWalks, Walks(raw), now.Add(2*time.Hour)); due {
+		t.Errorf("the finished walk is due again (%v back)", w.Back)
+	}
+}
