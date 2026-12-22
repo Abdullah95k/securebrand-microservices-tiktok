@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	lifecyclev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/lifecycle/v1"
@@ -46,6 +47,9 @@ func (in *Inbox) Handle(ctx context.Context, rec *kgo.Record) error {
 	if err != nil {
 		return err
 	}
+	if err := in.answerable(ctx, &m, outcome); err != nil {
+		return err
+	}
 	metrics.ErasureRecords.WithLabelValues(outcome).Inc()
 	if outcome != "recorded" {
 		// The request id and the event id name the request, never the
@@ -53,6 +57,26 @@ func (in *Inbox) Handle(ctx context.Context, rec *kgo.Record) error {
 		slog.Info("erasure: record not for tks", "outcome", outcome, "request", m.GetRequestId(), "event", m.GetEventId())
 	}
 	return nil
+}
+
+// answerable keeps a refused request for the Applier to answer REFUSED once
+// erasures are applied; a request recorded after all takes its refusal
+// away. A record that is no TikTok account's, or whose request id is
+// missing or names a subject, can't be answered and is only counted.
+func (in *Inbox) answerable(ctx context.Context, m *lifecyclev1.Erasure, outcome string) error {
+	if outcome == "recorded" {
+		_, err := in.DB.Exec(ctx, `DELETE FROM erasure_refusals WHERE request_id = $1`, m.GetRequestId())
+		return err
+	}
+	reason := map[string]string{"invalid": refusedInvalid, "conflict": refusedTaken}[outcome]
+	if reason == "" || m.GetPlatform() != Platform || m.GetSubjectType() != lifecyclev1.SubjectType_SUBJECT_TYPE_ACCOUNT ||
+		conformance.ErasureOutcome(newOutcome(m.GetRequestId(), lifecyclev1.ErasureResult_ERASURE_RESULT_REFUSED,
+			refusalReasons[reason], time.Now()), in.Options) != nil {
+		return nil
+	}
+	_, err := in.DB.Exec(ctx, `INSERT INTO erasure_refusals (request_id, reason) VALUES ($1, $2)
+		ON CONFLICT (request_id) DO UPDATE SET reason = EXCLUDED.reason, received_at = now(), sent_at = NULL`, m.GetRequestId(), reason)
+	return err
 }
 
 // record keeps one request and returns the outcome.

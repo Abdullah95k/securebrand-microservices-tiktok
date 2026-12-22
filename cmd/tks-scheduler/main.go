@@ -27,6 +27,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/run"
 	sharedsched "github.com/abdullah95k/securebrand-microservices-tiktok/internal/scheduler"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/ratelimit"
+	ttapp "github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/app"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/content"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/cost"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
@@ -215,7 +216,15 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 		// out (apply) a minute at a time.
 		secret := []byte(cfg.Privacy.AuthorHMACKey)
 		inbox := &erasure.Inbox{DB: db, Secret: secret, Options: conformance.Options{Production: cfg.TT.Content.Production}}
-		applier := &erasure.Applier{DB: db, Secret: secret, Mode: mode, Content: ce, Recheck: cfg.TT.Erasure.Recheck}
+		applier := &erasure.Applier{DB: db, Secret: secret, Mode: mode, Content: ce, Recheck: cfg.TT.Erasure.Recheck,
+			Producer: producer, Options: inbox.Options}
+		if mode == erasure.ModeApply {
+			raw, err := ttapp.OpenS3(ctx, cfg, cfg.S3.RawBucket)
+			if err != nil {
+				return err
+			}
+			applier.Raw = &erasure.RawStore{S3: raw, Bucket: cfg.S3.RawBucket, Prefixes: []string{cfg.S3.RawKeepPrefix, cfg.S3.RawRestPrefix}}
+		}
 		loops = append(loops, func(ctx context.Context) error {
 			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: erasure.Group,
 				Topics: []string{erasure.Topic}, MaxInflight: 1, MaxInflightPerPartition: 1}, inbox.Handle)

@@ -26,7 +26,7 @@ var tables = []string{
 	"discovery_keywords", "account_sources", "account_labels", "account_blocks", "import_batches", "import_lines",
 	"operations", "client_params", "canary_runs", "post_status_changes", "discovery_candidates", "discovery_sightings",
 	"follows", "follow_lists", "content_state", "content_cursors", "post_subtitles", "discovery_targets", "leases", "reposts", "fb_candidates",
-	"xplat_found", "xplat_seen_on", "topic_reads", "keyword_variant_sets", "discovered_keyword_versions", "erasures",
+	"xplat_found", "xplat_seen_on", "topic_reads", "keyword_variant_sets", "discovered_keyword_versions", "erasures", "erasure_refusals", "cleared_sounds",
 }
 
 func tablesIn(t *testing.T, db interface {
@@ -231,6 +231,8 @@ func TestSchemaHoldsData(t *testing.T) {
 	exec(`INSERT INTO discovered_keyword_versions (keyword_id, version) VALUES ('g:en:y', 1)`)
 	exec(`INSERT INTO erasures (subject_key, replacement_id, stand_in_user_id, stand_in_key, event_id, request_id, owner_order_ref)
 		VALUES ($1, 'tt:account:erased:x', -5, $1, 'e', 'r', 'D-098/x')`, key)
+	exec(`INSERT INTO erasure_refusals (request_id, reason) VALUES ('r2', 'invalid')`)
+	exec(`INSERT INTO cleared_sounds (music_id, stand_in_user_id) VALUES (9, -5)`)
 	exec(`INSERT INTO account_sources (account_ref, how, via, first_at, last_at) VALUES ('u:handed', 'handoff', 'igs:ig', now(), now())`)
 	exec(`INSERT INTO discovery_sightings (how, found_in, via, user_id, post_id, seen_at) VALUES ('repost', 'repost', '7', 8, 7400000000000000001, now())`)
 	exec(`INSERT INTO content_state (id, content_hash, observed_at) VALUES ('post/tt:post:1', $1, now())`, key)

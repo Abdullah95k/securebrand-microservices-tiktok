@@ -648,3 +648,8 @@ From the kickoff research (public sources only; details and citations in [`metho
   - A HOT check reads the list back to 72 h. A normal check stops at the first page, which would miss comment growth on a busy account's younger posts.
   - A due metrics walk no longer costs a HOT account its check: the check runs beside it at the next planner tick.
   - **Fixed for every account:** a walk or backfill that ended after a check had started beside it was never recorded, so it was due again at once. It is recorded now.
+- **2026-12-22 (M12 build session, for the master; owner D-098):** **erasures are answered, and cover original sounds and raw answers** (contracts v1.15.0, migration `00028`; details in ADR 0007 §30). Needed before `tt.erasure.mode` becomes `apply`; production stays on `record`.
+  - Each request is answered on `lifecycle.erasure_outcomes.v1` in apply mode: `DONE`, `NOTHING_HELD` or `REFUSED`. tks's Kafka user needs Write on it.
+  - TikTok's post answers name no account for an original sound's maker, so none is published. Sounds that are the account's by its own posts and held names lose name, title and cover for good.
+  - Raw answers naming the account are deleted: tks's S3 key must be able to list, overwrite and delete under `tks/` in the raw bucket. The first pass reads every kept object.
+  - Alert `TksErasureFailing`.

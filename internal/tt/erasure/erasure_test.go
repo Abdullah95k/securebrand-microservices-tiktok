@@ -251,7 +251,8 @@ func TestErasure(t *testing.T) {
 	}
 
 	// Apply.
-	app := &erasure.Applier{DB: e.db, Secret: secret, Mode: erasure.ModeApply, Content: e.ce}
+	app := &erasure.Applier{DB: e.db, Secret: secret, Mode: erasure.ModeApply, Content: e.ce,
+		Producer: e.prod, Options: conformance.Options{Production: true}}
 	if err := app.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -420,6 +421,7 @@ func TestErasure(t *testing.T) {
 	}
 
 	// The recheck, after the delay: the subject's id leaves tt.erasures.
+	e.exec(t, `UPDATE media SET status = 'deleted', deleted_at = now() WHERE status = 'ready' AND delete_after <= now()`) // the sweeper
 	app.Now = func() time.Time { return time.Now().Add(11 * time.Minute) }
 	if err := app.Tick(ctx); err != nil {
 		t.Fatal(err)
@@ -441,7 +443,7 @@ func TestErasure(t *testing.T) {
 		t.Errorf("a replay changed %d rows", n)
 	}
 	for _, r := range e.prod.take() {
-		if r.Value != nil {
+		if r.Value != nil && r.Topic != content.TopicErasureOutcome {
 			t.Errorf("a replay sent %s %s again", r.Topic, r.Key)
 		}
 	}

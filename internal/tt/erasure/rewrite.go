@@ -190,7 +190,10 @@ func (s *Suppressor) Rewrite(ctx context.Context, msgs []proto.Message) ([]proto
 		return msgs, nil
 	}
 	m, err := s.find(ctx, msgs)
-	if err != nil || m.empty() {
+	if err != nil {
+		return msgs, err
+	}
+	if msgs, err = s.clearSounds(ctx, msgs, m); err != nil || m.empty() {
 		return msgs, err
 	}
 	out := msgs[:0]
@@ -297,8 +300,14 @@ func (s *Suppressor) Media(ctx context.Context, md *ttv1.Media) (drop bool, err 
 		return false, nil
 	}
 	m, err := s.find(ctx, []proto.Message{md})
-	if err != nil || m.empty() {
+	if err != nil {
 		return false, err
+	}
+	if left, err := s.clearSounds(ctx, []proto.Message{md}, m); err != nil || len(left) == 0 {
+		return err == nil, err // a cleared sound's cover
+	}
+	if m.empty() {
+		return false, nil
 	}
 	keep, changed := m.rewrite(md)
 	if !keep {

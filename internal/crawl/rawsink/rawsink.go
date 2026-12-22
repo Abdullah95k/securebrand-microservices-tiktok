@@ -37,6 +37,9 @@ type Sink struct {
 	KeepPrefix, RestPrefix string
 	Sample                 float64
 	KeepRest               bool
+	// Filter returns the lines that may be kept (erased accounts': owner
+	// D-098). When it fails the lines are dropped, never kept unchecked.
+	Filter func(ctx context.Context, lines [][]byte) ([][]byte, error)
 
 	mu   sync.Mutex
 	bufs map[string]*bytes.Buffer // prefix/query -> JSONL
@@ -136,9 +139,20 @@ func (s *Sink) flushKey(ctx context.Context, key string) {
 	seq := s.seq
 	s.mu.Unlock()
 
+	body := buf.Bytes()
+	if s.Filter != nil {
+		lines, err := s.Filter(ctx, bytes.SplitAfter(body, []byte("\n")))
+		if err != nil {
+			slog.Warn("rawsink: answers not checked, dropped", "key", key, "err", err)
+			return
+		}
+		if body = bytes.Join(lines, nil); len(body) == 0 {
+			return
+		}
+	}
 	var out bytes.Buffer
 	enc, _ := zstd.NewWriter(&out, zstd.WithEncoderLevel(zstd.SpeedDefault))
-	_, _ = enc.Write(buf.Bytes())
+	_, _ = enc.Write(body)
 	_ = enc.Close()
 	now := time.Now().UTC()
 	obj := fmt.Sprintf("%s/%s/%s-%06d.jsonl.zst", key, now.Format("2006/01/02/15"), s.pod, seq)
