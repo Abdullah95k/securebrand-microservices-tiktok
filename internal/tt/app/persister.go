@@ -26,7 +26,7 @@ func NewPersister(cfg *config.Config, db *pgxpool.Pool, linger time.Duration, no
 		return nil, err
 	}
 	w := &ttpersist.Writer{DB: db, CommentsRetention: time.Duration(cfg.TT.Retention.CommentsDays) * 24 * time.Hour, Now: now,
-		Sightings: cfg.TT.Discovery.SourceOn,
+		Sightings: cfg.TT.Discovery.SourceOn, Hot: cfg.TT.Hot.Enabled,
 		// Erased accounts (owner D-098): applied requests only, so this is
 		// a no-op until the leader applies one.
 		Erasure: &erasure.Suppressor{DB: db, Secret: []byte(cfg.Privacy.AuthorHMACKey)}}

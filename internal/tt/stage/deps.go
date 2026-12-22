@@ -296,6 +296,16 @@ func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, src
 	return queued, nil
 }
 
+// hot reports whether userID is on tt.hot's schedule (owner D-088).
+func (d *Deps) hot(ctx context.Context, userID int64) bool {
+	if !d.Cfg.TT.Hot.Enabled || d.DB == nil || userID == 0 {
+		return false
+	}
+	var hot bool
+	err := d.DB.QueryRow(ctx, `SELECT coalesce(bool_or(hot), false) FROM account_schedule WHERE user_id = $1 AND enabled`, userID).Scan(&hot)
+	return err == nil && hot
+}
+
 // commentWindows are userID's comment windows: tt.freshness.
 // quiet_comment_windows when the account posts less than
 // quiet_below_posts_per_day (its schedule's last-30-days rate), else

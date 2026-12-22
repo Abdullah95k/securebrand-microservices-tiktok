@@ -306,6 +306,17 @@ groups:
             The crawl capacity does not keep up with the schedule. Add crawler
             capacity (IPs, signer pages) or look at the budget.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-deploy.md#schedule-lag
+      - alert: TksHotAccountsOverCap
+        expr: max(tks_hot_accounts{state="over_cap"} * on (instance) group_left () (tks_scheduler_leader == 1)) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} accounts clients watch are past the HOT cap and on the normal schedule"
+          description: >-
+            More accounts are asked to be HOT than tt.hot.max_accounts, so a
+            new post of the rest is found within 3 h, not within the hour.
+            Raise the cap if the exits and signer pages allow it.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-objectives.md#hot-accounts
       - alert: TksCommentCompletenessLow
         expr: tks:comment_completeness:p50_1h < 0.8
         for: 2h

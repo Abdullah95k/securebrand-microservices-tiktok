@@ -33,6 +33,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/fbdisc"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/hot"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/scheduler"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/xplat"
@@ -190,6 +191,22 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 				return err
 			}
 			return c.Run(ctx)
+		})
+	}
+	if h := cfg.TT.Hot; h.Enabled {
+		// The accounts clients watch (owner D-088): asked for by the
+		// platform, put on the HOT schedule by the leader up to the cap.
+		inbox := &hot.Inbox{DB: db}
+		assign := &hot.Assigner{DB: db, Max: h.MaxAccounts, Interval: h.Interval}
+		loops = append(loops, func(ctx context.Context) error {
+			c, err := kafka.NewConsumer(kafka.ConsumerConfig{ClientConfig: kcfg, Group: hot.Group,
+				Topics: []string{hot.Topic}, MaxInflight: 8, MaxInflightPerPartition: 1}, inbox.Handle)
+			if err != nil {
+				return err
+			}
+			return c.Run(ctx)
+		}, func(ctx context.Context) error {
+			return sharedsched.Every(ctx, "hot-accounts", time.Minute, assign.Tick)
 		})
 	}
 	if mode := cfg.TT.Erasure.Mode; mode == erasure.ModeRecord || mode == erasure.ModeApply {

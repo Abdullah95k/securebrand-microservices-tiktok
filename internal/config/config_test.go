@@ -208,6 +208,10 @@ func TestTTValidate(t *testing.T) {
 		"windows order": {func(t *TT) {
 			t.Freshness.CommentWindows = []CommentWindow{{MaxAge: 48 * time.Hour, Interval: time.Hour}, {MaxAge: time.Hour, Interval: time.Hour}}
 		}, "comment_windows"},
+		"hot":             {func(t *TT) { t.Hot.Enabled = true }, ""},
+		"hot no cap":      {func(t *TT) { t.Hot.Enabled, t.Hot.MaxAccounts = true, 0 }, "tt.hot"},
+		"hot interval":    {func(t *TT) { t.Hot.Enabled, t.Hot.Interval = true, time.Minute }, "tt.hot"},
+		"hot windows":     {func(t *TT) { t.Hot.Enabled = true; t.Hot.CommentWindows[1].MaxAge = time.Hour }, "tt.hot.comment_windows"},
 		"erasure mode":    {func(t *TT) { t.Erasure.Mode = "delete" }, "tt.erasure.mode"},
 		"erasure apply":   {func(t *TT) { t.Erasure.Mode = "apply" }, ""},
 		"comment order":   {func(t *TT) { t.Comments.Order = "time" }, "tt.comments.order"},

@@ -82,7 +82,8 @@ type walk struct {
 	oldest     time.Time
 	stop       string
 	// windows are the account's comment windows: tt.freshness.
-	// comment_windows, or quiet_comment_windows for a quiet account.
+	// comment_windows, quiet_comment_windows for a quiet account, or
+	// tt.hot's for a HOT one.
 	windows []config.CommentWindow
 }
 
@@ -457,7 +458,13 @@ func (s *AccountStage) listAccount(ctx context.Context, b *kafka.Batch, t *tksta
 // (REFRESH) to its age window whatever is stored.
 func (s *AccountStage) plan(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope) (walk, error) {
 	d := s.D
-	w := walk{mode: t.Mode, cutoff: task.MaxAgeCutoff(t.Limits, d.now()), windows: d.commentWindows(ctx, sc.UserId)}
+	w := walk{mode: t.Mode, cutoff: task.MaxAgeCutoff(t.Limits, d.now())}
+	hot := d.hot(ctx, sc.UserId)
+	if hot {
+		w.windows = d.Cfg.TT.Hot.Windows(d.Cfg.TT.Freshness.CommentWindows)
+	} else {
+		w.windows = d.commentWindows(ctx, sc.UserId)
+	}
 	if w.mode != commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL {
 		if w.mode == commonv1.CrawlMode_CRAWL_MODE_UNSPECIFIED {
 			w.mode = commonv1.CrawlMode_CRAWL_MODE_FULL
@@ -475,6 +482,11 @@ func (s *AccountStage) plan(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv
 			return w, nil
 		}
 		wm = stored.Add(-d.Cfg.Scheduler.IncrementalOverlap)
+		if back := d.now().Add(-d.Cfg.TT.Hot.Back()); hot && back.Before(wm) {
+			// A HOT account's check reads every post young enough for its
+			// comment windows, not only the newest page's.
+			wm = back
+		}
 		sc.Watermark = timestamppb.New(wm)
 	}
 	w.stopBefore = wm

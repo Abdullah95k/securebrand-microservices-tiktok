@@ -58,6 +58,9 @@ type Writer struct {
 	// profiles and profile pictures are dropped, their ids replaced. nil
 	// rewrites nothing.
 	Erasure Rewriter
+	// Hot splits the delay of new posts into HOT accounts and the rest
+	// (tt.hot.enabled).
+	Hot bool
 }
 
 // Rewriter rewrites a batch before it is written (erasure.Suppressor).

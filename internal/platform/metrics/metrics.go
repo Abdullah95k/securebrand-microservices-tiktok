@@ -37,6 +37,14 @@ func histVec(name, help string, buckets []float64, labels ...string) *prometheus
 	return h
 }
 
+// HotLabel is the accounts label of the HOT metrics.
+func HotLabel(hot bool) string {
+	if hot {
+		return "hot"
+	}
+	return "rest"
+}
+
 func gauge(name, help string) prometheus.Gauge {
 	g := prometheus.NewGauge(prometheus.GaugeOpts{Namespace: "tks", Name: name, Help: help})
 	Registry.MustRegister(g)
@@ -215,6 +223,12 @@ var (
 	// buckets hold the targets (median 1.5 h, 99 % in 3 h, 99.9 % in 6 h).
 	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh); backfills are not counted.",
 		[]float64{300, 900, 1800, 3600, 5400, 7200, 9000, 10800, 14400, 21600, 43200, 86400}, "mode")
+	// HOT accounts, the ones clients watch (owner D-088, tt.hot).
+	AccountRequests   = counterVec("account_requests_total", "registry.account_request.v1 records for TikTok, by outcome: hot (HOT asked for the first time), normal (back to the normal schedule), unchanged (a repeat), unknown (not on tks's schedule, passed over), other_action, invalid.", "outcome")
+	HotAccounts       = gaugeVec("hot_accounts", "tks accounts asked to be HOT, by state: active (on the HOT schedule), over_cap (past tt.hot.max_accounts, on the normal one) (leader scheduler).", "state")
+	HotReadRequests   = counterVec("account_read_requests_total", "Requests sent by finished scheduled checks, walks and backfills while tt.hot is on, for HOT accounts and the rest.", "accounts")
+	HotPostStoreDelay = histVec("hot_post_store_delay_seconds", "Like post_store_delay_seconds while tt.hot is on, for HOT accounts and the rest: a HOT account's post should be stored within an hour.",
+		[]float64{300, 900, 1800, 2700, 3600, 5400, 7200, 10800, 21600, 43200, 86400}, "accounts")
 	AccountsByTier    = gaugeVec("accounts_by_tier", "tks monitored accounts by scheduling tier, set from the account score (scheduler.score; leader scheduler).", "tier")
 	ScheduledAccounts = gaugeVec("scheduled_accounts", "tks accounts on the schedule, by account status (active, private, unavailable, banned, unknown).", "status")
 	PostRefreshes     = counterVec("post_refreshes_total", "Post comment refreshes dispatched, by kind (refresh, recrawl).", "kind")

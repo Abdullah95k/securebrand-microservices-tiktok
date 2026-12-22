@@ -463,6 +463,11 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 		return err
 	}
 	metrics.Jobs.WithLabelValues(final, laneName).Inc()
+	if f.Cfg.TT.Hot.Enabled && (kind == dispatch.KindScheduled || kind == dispatch.KindBackfill) {
+		var isHot bool
+		_ = f.DB.QueryRow(ctx, `SELECT hot FROM account_schedule WHERE account_ref = $1`, ref).Scan(&isHot)
+		metrics.HotReadRequests.WithLabelValues(metrics.HotLabel(isHot)).Add(float64(st.Counters["requests"]))
+	}
 	if kind != dispatch.KindOnDemand && kind != dispatch.KindEntry && kind != dispatch.KindFollows && kind != dispatch.KindDiscover &&
 		kind != dispatch.KindTopic {
 		metrics.Checks.WithLabelValues(checkKind(kind, mode), final, f.window(ctx, jid, kind, mode, created, now)).Inc()
@@ -541,6 +546,15 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 	}
 	if final == "cancelled" {
 		return nil
+	}
+	if len(walks) > 0 {
+		// A check started beside the walk is the account's last job by now:
+		// the walk counts all the same, or it would be due again at once.
+		if _, err := f.DB.Exec(ctx, `UPDATE account_schedule s SET walks = s.walks || $2::jsonb FROM jobs j
+			WHERE j.job_id = $1 AND j.kind IN ('scheduled', 'backfill') AND s.account_ref = j.account_ref
+			  AND s.last_job_id IS DISTINCT FROM $1`, jid, wb); err != nil {
+			return err
+		}
 	}
 	step := f.Cfg.TT.Freshness.Inactive.Gone
 	if status == "private" {

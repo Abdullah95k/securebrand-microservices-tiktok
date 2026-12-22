@@ -3,6 +3,7 @@ package persist
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -238,6 +239,9 @@ func (w *Writer) Posts(ctx context.Context, ps []*ttv1.Post) error {
 	got.publish()
 	metrics.PersistRows.WithLabelValues("post", "unchanged").Add(float64(int64(len(ps)) - n))
 	observeDelay(ps, fresh, now)
+	if w.Hot {
+		w.observeHotDelay(ctx, ps, fresh, now)
+	}
 	return nil
 }
 
@@ -308,6 +312,37 @@ func observeDelay(ps []*ttv1.Post, fresh []int64, storedAt time.Time) {
 		}
 		d := max(storedAt.Sub(p.CreatedAt.AsTime()), 0)
 		metrics.PostStoreDelay.WithLabelValues(*modeName(p.Obs)).Observe(d.Seconds())
+	}
+}
+
+// observeHotDelay records the same delays apart for HOT accounts and the
+// rest (owner D-088).
+func (w *Writer) observeHotDelay(ctx context.Context, ps []*ttv1.Post, fresh []int64, storedAt time.Time) {
+	isNew := make(map[int64]bool, len(fresh))
+	for _, id := range fresh {
+		isNew[id] = true
+	}
+	var found []*ttv1.Post
+	var users []int64
+	for _, p := range ps {
+		if isNew[p.PostId] && countsDelay(p.Obs) {
+			found, users = append(found, p), append(users, p.UserId)
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	rows, err := w.DB.Query(ctx, `SELECT DISTINCT user_id FROM account_schedule WHERE hot AND user_id = ANY($1)`, users)
+	if err != nil {
+		return // a metric: the posts are stored
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return
+	}
+	for _, p := range found {
+		metrics.HotPostStoreDelay.WithLabelValues(metrics.HotLabel(slices.Contains(ids, p.UserId))).
+			Observe(max(storedAt.Sub(p.CreatedAt.AsTime()), 0).Seconds())
 	}
 }
 

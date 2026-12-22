@@ -331,6 +331,9 @@ type TT struct {
 	// Erasure carries out lifecycle.erasure.v1's requests (owner D-098;
 	// internal/tt/erasure).
 	Erasure TTErasure `koanf:"erasure"`
+	// Hot is the faster schedule of the accounts clients watch (owner
+	// D-088; internal/tt/hot).
+	Hot TTHot `koanf:"hot"`
 	// Cost prices tks's day (build brief §8 A5) and holds the owner's
 	// budget per account (D9).
 	Cost TTCost `koanf:"cost"`
@@ -381,6 +384,45 @@ type Admission struct {
 	IPRequestsPerDay int     `koanf:"ip_requests_per_day"`
 	PageSignsPerDay  int     `koanf:"page_signs_per_day"`
 	SignedShare      float64 `koanf:"signed_share"`
+}
+
+// TTHot is the schedule of HOT accounts, asked for on
+// registry.account_request.v1 (owner D-088: a client's accounts checked
+// hourly, alerts within 60 minutes of posting).
+type TTHot struct {
+	// Enabled reads the requests and applies the HOT schedule; off, every
+	// account keeps the normal one.
+	Enabled bool `koanf:"enabled"`
+	// MaxAccounts caps the HOT accounts; the rest stay on the normal
+	// schedule (tks_hot_accounts{state="over_cap"}).
+	MaxAccounts int `koanf:"max_accounts"`
+	// Interval is a HOT account's list check; an account's own shorter
+	// interval stands.
+	Interval time.Duration `koanf:"interval"`
+	// CommentWindows come before tt.freshness.comment_windows, which apply
+	// past the last of them. The quiet accounts' windows never do.
+	CommentWindows []CommentWindow `koanf:"comment_windows"`
+}
+
+// Windows are a HOT account's comment windows: its own, then normal's for
+// older posts.
+func (h TTHot) Windows(normal []CommentWindow) []CommentWindow {
+	out := append([]CommentWindow{}, h.CommentWindows...)
+	for _, w := range normal {
+		if w.MaxAge > h.Back() {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// Back is how far a HOT account's check reads its list, so that every post
+// inside its own comment windows is seen: the last window's age.
+func (h TTHot) Back() time.Duration {
+	if n := len(h.CommentWindows); n > 0 {
+		return h.CommentWindows[n-1].MaxAge
+	}
+	return 0
 }
 
 // TTErasure is the erasure of personal data (owner D-098, contracts
@@ -1537,6 +1579,17 @@ func (t TT) validate() []error {
 	}
 	if t.Content.Media.DeleteAfter < MinMediaLifetime {
 		errs = append(errs, fmt.Errorf("tt.content.media.delete_after %s must be at least 24h (the contract's minimum)", t.Content.Media.DeleteAfter))
+	}
+	if h := t.Hot; h.Enabled {
+		if h.MaxAccounts <= 0 || h.Interval < 10*time.Minute {
+			errs = append(errs, errors.New("tt.hot needs max_accounts > 0 and an interval of at least 10m"))
+		}
+		for i, w := range h.CommentWindows {
+			if w.Interval <= 0 || w.MaxAge <= 0 || (i > 0 && w.MaxAge <= h.CommentWindows[i-1].MaxAge) {
+				errs = append(errs, errors.New("tt.hot.comment_windows need intervals and ascending max_age"))
+				break
+			}
+		}
 	}
 	if m := t.Erasure.Mode; m != "off" && m != "record" && m != "apply" {
 		errs = append(errs, fmt.Errorf("tt.erasure.mode %q must be off, record or apply", m))

@@ -243,6 +243,11 @@ config:
       enabled: false
       api_url: ""
       max_per_day: 200
+    # HOT accounts (owner D-088): the faster schedule of the accounts
+    # clients watch, from registry.account_request.v1. Off until the first
+    # client signs in; the cap and the schedule are the defaults (300, 45m).
+    hot:
+      enabled: false
     # Erasure of personal data (owner D-098, 2026-12-20): the leader reads
     # lifecycle.erasure.v1 (group tks-erasure; the platform holds the topic
     # and the ACL). record keeps and counts each request and changes
