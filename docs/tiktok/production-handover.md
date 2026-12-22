@@ -88,7 +88,7 @@ Pod maximums are at most the partitions of the topics each component reads: 3 fo
 
 ## 7. Storage
 
-- Raw answers in `S3_BUCKET_RAW`: failures and a 1 % sample of good answers under **`tks/keep/`** (kept for good); with `tt.capture_raw: all` the other answers under **`tks/30d/`** (production uses `sample`, so `tks/30d/` stays empty until someone switches it). tks deletes raw answers only for an erasure (`tt.erasure.mode: apply`): its S3 key must then be allowed to list, overwrite and delete under `tks/` in this bucket, and to write `lifecycle.erasure_outcomes.v1` in Kafka.
+- Raw answers in `S3_BUCKET_RAW`: failures and a 1 % sample of good answers under **`tks/keep/`** (kept for good); with `tt.capture_raw: all` the other answers under **`tks/30d/`** (production uses `sample`, so `tks/30d/` stays empty until someone switches it). tks rewrites raw answers, or deletes one it cannot clean, only for an erasure (`tt.erasure.mode: apply`): its S3 key must then be allowed to list, overwrite and delete under `tks/` in this bucket, and to write `lifecycle.erasure_outcomes.v1` in Kafka.
 - Media files in `S3_BUCKET_MEDIA` under **`tks/`** (downloads on in production since M20: `tt.media.include: true`). tks's sweeper deletes each file once `sb-analysis` acknowledged it, or 72 h after storing: **tks's Spaces key must be allowed to delete under `tks/`** in that bucket.
 - tks makes no bucket and sets no lifecycle rule (`s3.create_buckets: false`).
 

@@ -276,9 +276,10 @@ func TestSounds(t *testing.T) {
 	}
 }
 
-// Kept raw answers naming the subject are deleted, by id, secUid or
-// handle; other answers and other services' objects stay; later answers
-// naming the subject are not kept.
+// Kept raw answers naming the subject lose the subject and keep the rest;
+// one that can't be cleaned is deleted; other answers, text people wrote
+// and other services' objects stay; later answers are cleaned before they
+// are kept.
 func TestRawAnswers(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -312,8 +313,11 @@ func TestRawAnswers(t *testing.T) {
 		return out
 	}
 	e.seed(t, time.Now().UTC().Add(-time.Hour).Truncate(time.Second))
-	put("tks/keep/a", `{"id":"7001"}`, `{"id":"17001"}`, `{"sec":"sec-subject"}`, `{"uniqueId":"subject"}`, `{"subject":"x"}`, `{"t":"see @subject2"}`)
-	put("tks/keep/b", `{"id":7001}`)
+	others := []string{`{"id":"17001"}`, `{"subject":"x"}`, `{"text":"see <!-- @subject2"}`, `{"body":{"desc":"written by a person: @subject"}}`}
+	put("tks/keep/a", append([]string{
+		`{"body":{"comments":[{"cid":"505","text":"hi","user":{"uid":"7001","nickname":"Nick subject","avatar_thumb":{"uri":"x"}}},{"cid":"6","text":"hello","user":{"uid":"8002","nickname":"C"}}]}}`,
+	}, others...)...)
+	put("tks/keep/b", `{"text":"<html>challenge for /@subject</html>"}`)
 	put("igs/keep/a", `{"id":7001}`)
 	e.handle(t, "raw", "tt:account:7001", rep)
 	e.handle(t, "none", "tt:account:5", "tt:account:erased:bb")
@@ -327,8 +331,11 @@ func TestRawAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := read("")
-	if want := `{"id":"17001"}` + "\n" + `{"subject":"x"}` + "\n" + `{"t":"see @subject2"}` + "\n"; len(got) != 2 || got["tks/keep/a"] != want {
-		t.Errorf("raw answers after the erasure: %v", got)
+	entry := erasure.NewEntry(secret, rep)
+	want := fmt.Sprintf(`{"body":{"comments":[{"cid":"505","text":"hi","user":{"uid":"%d"}},{"cid":"6","text":"hello","user":{"nickname":"C","uid":"8002"}}]}}`, entry.StandIn) +
+		"\n" + strings.Join(others, "\n") + "\n"
+	if len(got) != 2 || got["tks/keep/a"] != want || got["igs/keep/a"] != `{"id":7001}`+"\n" {
+		t.Errorf("raw answers after the erasure: %v\nwant %s", got, want)
 	}
 
 	// The crawler's sink.
@@ -337,10 +344,15 @@ func TestRawAnswers(t *testing.T) {
 	sink.Filter = (&erasure.Suppressor{DB: e.db, Secret: secret}).RawLines
 	sink.Capture(ctx, "q", detect.OK, []byte(`{"id":"7001"}`), nil)
 	sink.Capture(ctx, "q", detect.OK, []byte(`{"id":"8001"}`), nil)
+	sink.Capture(ctx, "q", detect.OK, []byte(`<html>blocked</html>`), map[string]any{"secUid": "sec-subject"})
+	sink.Capture(ctx, "q", detect.OK, []byte(`{"n":1}`), map[string]any{"username": "subject"})
+	sink.Capture(ctx, "q", detect.OK, []byte(`{"userInfo":{"user":{"id":"9009","uniqueId":"subject","nickname":"Someone new"}}}`), nil)
 	sink.FlushAll(ctx)
 	kept := read("tks/30d/")
 	for _, v := range kept {
-		if strings.Contains(v, "7001") || !strings.Contains(v, "8001") {
+		// The handle has another owner now in the last one, which stays whole.
+		if strings.Contains(v, "7001") || strings.Contains(v, "sec-subject") || strings.Count(v, `subject`) != 1 ||
+			!strings.Contains(v, "Someone new") || !strings.Contains(v, "8001") || !strings.Contains(v, `"username":"`+rep) {
 			t.Errorf("the sink kept %s", v)
 		}
 	}
@@ -355,8 +367,8 @@ func TestRawAnswers(t *testing.T) {
 	if err := app.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := read("tks/keep/c"); len(got) != 0 {
-		t.Error("the recheck left a raw answer")
+	if got := read("tks/keep/c")["tks/keep/c"]; !strings.Contains(got, rep) || strings.Contains(got, "subject") {
+		t.Errorf("the recheck left %s", got)
 	}
 	ans := e.answers(t)
 	if ans["raw"].GetResult() != lifecyclev1.ErasureResult_ERASURE_RESULT_DONE || ans["none"].GetResult() != lifecyclev1.ErasureResult_ERASURE_RESULT_NOTHING_HELD {

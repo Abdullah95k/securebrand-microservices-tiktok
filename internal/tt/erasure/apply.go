@@ -56,7 +56,7 @@ type Changes struct {
 	// cleared (sent again on content.audio.v1).
 	Sounds []int64
 	// Refs are the account references that named the subject (id:, sec:,
-	// u:).
+	// u:) and its nicknames (nick:).
 	Refs []string
 }
 
@@ -89,7 +89,17 @@ func Plan(ctx context.Context, tx pgx.Tx, s Subject) (*Changes, error) {
 	if err != nil {
 		return nil, err
 	}
-	ch.Refs = refs
+	nicks, err := tx.Query(ctx, `SELECT 'nick:' || n FROM (SELECT nickname FROM accounts WHERE user_id = $1
+			UNION SELECT nickname FROM account_snapshots WHERE user_id = $1
+			UNION SELECT nickname FROM people WHERE author_key = $2 OR user_id = $1) AS held(n) WHERE btrim(n) <> ''`, s.UserID, s.Key)
+	if err != nil {
+		return nil, fmt.Errorf("erasure: nicknames: %w", err)
+	}
+	named, err := pgx.CollectRows(nicks, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("erasure: nicknames: %w", err)
+	}
+	ch.Refs = append(append([]string{}, refs...), named...)
 	b64 := base64.StdEncoding
 	args := pgx.NamedArgs{"uid": s.UserID, "key": s.Key, "standin": s.StandIn, "standkey": s.StandInKey,
 		"key64": b64.EncodeToString(s.Key), "standkey64": b64.EncodeToString(s.StandInKey), "refs": refs,

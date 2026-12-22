@@ -651,5 +651,5 @@ From the kickoff research (public sources only; details and citations in [`metho
 - **2026-12-22 (M12 build session, for the master; owner D-098):** **erasures are answered, and cover original sounds and raw answers** (contracts v1.15.0, migration `00028`; details in ADR 0007 §30). Needed before `tt.erasure.mode` becomes `apply`; production stays on `record`.
   - Each request is answered on `lifecycle.erasure_outcomes.v1` in apply mode: `DONE`, `NOTHING_HELD` or `REFUSED`. tks's Kafka user needs Write on it.
   - TikTok's post answers name no account for an original sound's maker, so none is published. Sounds that are the account's by its own posts and held names lose name, title and cover for good.
-  - Raw answers naming the account are deleted: tks's S3 key must be able to list, overwrite and delete under `tks/` in the raw bucket. The first pass reads every kept object.
+  - Kept raw answers lose the account and keep everything else; one that can't be cleaned is deleted. New answers are cleaned before they are kept, by keyed hashes of the erased handles and secUids (migration `00029`). tks's S3 key must be able to list, overwrite and delete under `tks/` in the raw bucket. The first pass reads every kept object.
   - Alert `TksErasureFailing`.
