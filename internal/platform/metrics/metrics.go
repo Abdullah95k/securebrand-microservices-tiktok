@@ -209,8 +209,9 @@ var (
 	// Discovery part C (M12): TikTok's discovery pages.
 	// Erasure of personal data (owner D-098, lifecycle.erasure.v1).
 	ErasureRecords    = counterVec("erasure_records_total", "lifecycle.erasure.v1 records read, by outcome: recorded (a TikTok account, kept as a request), other_platform, person (no face data in tks), tombstone, invalid, conflict (a replacement ID already used for another subject).", "outcome")
-	ErasureRequests   = counterVec("erasure_requests_total", "Erasure requests the leader carried out, by mode (record: counted only; apply) and result (done, recheck, failed).", "mode", "result")
+	ErasureRequests   = counterVec("erasure_requests_total", "Erasure requests the leader carried out, by mode (record: counted only; apply) and result (done, recheck, failed, waiting: for the media sweeper to delete the pictures).", "mode", "result")
 	ErasureRows       = counterVec("erasure_rows_total", "Rows an erasure changed (apply) or would change (record), by table, action (deleted, replaced, scheduled: a stored file handed to the sweeper) and mode.", "table", "action", "mode")
+	ErasureOutcomes   = counterVec("erasure_outcomes_total", "Answers sent on lifecycle.erasure_outcomes.v1, by result (DONE, NOTHING_HELD, REFUSED).", "result")
 	ErasurePending    = gauge("erasure_pending", "Erasure requests recorded and not yet applied (leader scheduler).")
 	ErasureSuppressed = counterVec("erasure_suppressed_total", "Records of erased accounts the persister and the media downloader dropped (profiles, profile pictures) or rewrote to the replacement, by kind and result.", "kind", "result")
 	CommenterAvatars  = counterVec("commenter_avatars_total", "Comment and reply authors' profile pictures (owner D-097): queued for download, or known (stored before).", "result")

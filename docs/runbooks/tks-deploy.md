@@ -156,3 +156,7 @@ The dashboard `tks / Overview` (`files/dashboards/tks-overview.json`): traffic a
 ## Schedule lag
 
 `TksScheduleLag`: scheduled checks are more than 6 hours overdue, so the crawl capacity does not keep up: more IPs, signer pages and crawler replicas, or a look at the budget (backfills pause first; with `stretch_tiers: []` checks are never stretched). `TksBudgetOverrun` and `TksBackfillPausedLong` are the request and byte budget's; the dollar budget's are in [`tks-objectives.md`](tks-objectives.md#a5-cost-per-account-per-day).
+
+## Erasure failing
+
+`TksErasureFailing`: an erasure (`tt.erasure.mode: apply`) has failed or waited for more than two hours, so it is not answered on `lifecycle.erasure_outcomes.v1`. The leader tries again every minute; its log line for the loop `erasure` gives the reason. Usual causes: Postgres or Kafka is down (tks needs Write on the outcomes topic), or tks's S3 key may not list, overwrite or delete under `tks/` in the raw bucket. With no such line, the erasure waits for the media sweeper to delete the account's stored pictures: check `tks-media-downloader`. `SELECT request_id, applied_at, counted_at FROM tt.erasures WHERE pending_user_id IS NOT NULL` lists the open requests.

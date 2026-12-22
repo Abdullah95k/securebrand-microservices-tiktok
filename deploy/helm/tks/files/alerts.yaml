@@ -253,6 +253,20 @@ groups:
             store are unaffected). Its log line names the rule; fix the
             mapping in internal/tt/content.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-deploy.md#persister-quarantine
+      - alert: TksErasureFailing
+        expr: sum(increase(tks_erasure_requests_total{mode="apply", result=~"failed|waiting"}[1h])) > 0
+        for: 2h
+        labels: {severity: warning}
+        annotations:
+          summary: A person's erasure keeps failing and is not answered
+          description: >-
+            The leader tries again every minute and answers the request only
+            once it is done. Its log line "scheduler: loop failed" (loop
+            erasure) says why: Postgres, Kafka, or the raw bucket, where
+            tks's key must be allowed to overwrite and delete. Without such
+            a line it waits for the media sweeper to delete the account's
+            pictures.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-deploy.md#erasure-failing
       - alert: TksHandlerPanics
         expr: sum by (group) (increase(tks_kafka_handler_panics_total[10m])) > 0
         for: 5m

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -16,6 +17,8 @@ type Subject struct {
 	UserID int64
 	Key    []byte
 	Entry
+	// Applied is when the request was first applied (nil: not yet).
+	Applied *time.Time
 }
 
 // Counts are the rows an erasure changed, by "<table>.<action>"; actions
@@ -49,6 +52,12 @@ type Changes struct {
 	// Follows is how many follow links name the stand-in (sent again on
 	// content.follow.v1).
 	Follows int64
+	// Sounds are the subject's original sounds, their names and covers
+	// cleared (sent again on content.audio.v1).
+	Sounds []int64
+	// Refs are the account references that named the subject (id:, sec:,
+	// u:).
+	Refs []string
 }
 
 // mentionSQL rewrites a text_ranges array: a mention of the subject (by
@@ -80,11 +89,16 @@ func Plan(ctx context.Context, tx pgx.Tx, s Subject) (*Changes, error) {
 	if err != nil {
 		return nil, err
 	}
+	ch.Refs = refs
 	b64 := base64.StdEncoding
 	args := pgx.NamedArgs{"uid": s.UserID, "key": s.Key, "standin": s.StandIn, "standkey": s.StandInKey,
 		"key64": b64.EncodeToString(s.Key), "standkey64": b64.EncodeToString(s.StandInKey), "refs": refs,
 		"gates": []string{"account/" + accountID(s.UserID), "account_snapshot/" + accountID(s.UserID)},
-		"acct":  accountID(s.UserID)}
+		"acct":  accountID(s.UserID), "applied": s.Applied}
+	// First, while the names to know the sounds by are still there.
+	if err := run(ctx, tx, soundSteps(ch), args, ch.Counts); err != nil {
+		return nil, err
+	}
 	var subjectPosts []int64
 	steps := []step{
 		// What describes the person, and tks's monitoring of the account
@@ -125,7 +139,7 @@ func Plan(ctx context.Context, tx pgx.Tx, s Subject) (*Changes, error) {
 		{"media", "deleted", `DELETE FROM media WHERE kind = 'avatar' AND (user_id = @uid OR author_key = @key OR author_key = @standkey)
 			AND status NOT IN ('stored', 'ready') RETURNING media_id::text`, nil, &ch.Avatars},
 		{"media", "scheduled", `UPDATE media SET user_id = NULL, author_key = @standkey, source_url = NULL, source_expires_at = NULL,
-				delete_after = least(coalesce(delete_after, now()), now())
+				status = 'ready', delete_after = least(coalesce(delete_after, now()), now())
 			WHERE kind = 'avatar' AND (user_id = @uid OR author_key = @key OR (author_key = @standkey AND delete_after > now()))
 			AND status IN ('stored', 'ready') RETURNING media_id::text`, nil, &ch.Avatars},
 		// Content stays, under the stand-in.

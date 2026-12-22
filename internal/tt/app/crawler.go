@@ -41,6 +41,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/cost"
 	ttdetect "github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/detect"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/halt"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/sign"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/stage"
@@ -93,6 +94,10 @@ type CrawlerOptions struct {
 	// before they are abandoned (default 75s).
 	DrainTimeout time.Duration
 }
+
+// rawFlush is how often a crawler writes its raw answers: fewer, larger
+// objects keep an erasure's read of all of them short.
+const rawFlush = 15 * time.Minute
 
 // NewCrawler builds the crawler on schema tt (db: a pool from ttstore.Open):
 // identity pool, the TikTok client with its signer, the stages, one
@@ -261,8 +266,9 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 		if tc.CaptureRaw == "all" || tc.CaptureRaw == "sample" {
 			sink.Sample = tc.CaptureRawSample
 		}
+		sink.Filter = (&erasure.Suppressor{DB: db, Secret: []byte(cfg.Privacy.AuthorHMACKey)}).RawLines
 		client.Raw, client.CaptureAll = sink, tc.CaptureRaw == "all" || tc.CaptureRaw == "sample"
-		c.Components = append(c.Components, func(ctx context.Context) error { return sink.Run(ctx, time.Minute) })
+		c.Components = append(c.Components, func(ctx context.Context) error { return sink.Run(ctx, rawFlush) })
 	}
 	kcfg, err := connect.Kafka(cfg, "-crawler")
 	if err != nil {
