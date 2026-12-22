@@ -236,6 +236,8 @@ api:
 # (replicas 0, and autoscaling.keda.sh/paused-replicas "0" on its
 # ScaledObject), while keeping all its objects: for example the pods that
 # need the proxies Secret before it exists. Remove it to start them again.
+# Alerts that would fire just because the paused component has no pods are
+# left out meanwhile (templates/prometheusrule.yaml).
 components:
   api:
     enabled: true

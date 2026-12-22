@@ -92,6 +92,8 @@ chart-check:
 	  --set image.tag=0123456789abcdef0123456789abcdef01234567,image.browserTag=0123456789abcdef0123456789abcdef01234567,image.backupTag=0123456789abcdef0123456789abcdef01234567 \
 	  | tee /tmp/tks-production.yaml | $(KUBECONFORM) $(KUBECONFORM_ARGS)
 	python3 scripts/check-production-render.py /tmp/tks-production.yaml
+	set -o pipefail; $(HELM) template tks deploy/helm/tks --set alerts.enabled=true,components.scheduler.paused=true | $(KUBECONFORM) $(KUBECONFORM_ARGS)
+	python3 scripts/check-paused-alerts.py $(HELM)
 
 ## Run the chart's hooks and Deployments in Docker exactly as rendered, then
 ## real backfills against fakett, comments and replies signed by the

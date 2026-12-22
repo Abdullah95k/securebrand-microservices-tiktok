@@ -636,3 +636,8 @@ From the kickoff research (public sources only; details and citations in [`metho
     - the gate rows naming it are deleted.
   - The T41 probe: every finished follow-list read logs one line of counts (`follows: list read`): direction, stop, pages, people, TikTok's list total and whether the deep walk ended. It also logs the order: `newest_first` when a re-read found new people only above known ones, `other` when it did not, `unknown` on a first read. The first reads after the rebuild are the probe, with the defaults (max_pages 20); the result goes to the master before any scale-up.
 
+- **2026-12-22 (M12 build session, for the master):** **no false alerts while a component is paused.** The chart leaves out an alert that would fire just because `components.<name>.paused` holds its component at 0 pods. With nothing paused, the rules are unchanged. The list is in `templates/prometheusrule.yaml`; `scripts/check-paused-alerts.py` checks it in `make chart-check`.
+  - `scheduler`: `TksSchedulerNoLeader`, `TksCostNotPriced`.
+  - `signer`: `TksSignerUnreachable`.
+  - `crawler-account`: `TksAccountUncheckedLong`, `TksAccountRefreshOverdue`, `TksChecksMissingWindow`.
+  - `crawler-account`, `crawler-post` and `crawler-thread` together: `TksOnDemandLag`.
