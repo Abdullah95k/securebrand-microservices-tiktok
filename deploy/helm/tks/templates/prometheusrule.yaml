@@ -1,4 +1,25 @@
 {{- if .Values.alerts.enabled }}
+{{- /* Alerts that fire just because a component is held at 0 pods
+(components.<name>.paused), and the components: each is left out while all
+of its components are paused. scripts/check-paused-alerts.py checks this. */}}
+{{- $crawlers := list "crawler-account" "crawler-post" "crawler-thread" }}
+{{- $silenced := dict
+  "TksSchedulerNoLeader" (list "scheduler")
+  "TksCostNotPriced" (list "scheduler")
+  "TksSignerUnreachable" (list "signer")
+  "TksOnDemandLag" $crawlers
+  "TksAccountUncheckedLong" (list "crawler-account")
+  "TksAccountRefreshOverdue" (list "crawler-account")
+  "TksChecksMissingWindow" (list "crawler-account")
+}}
+{{- $drop := dict }}
+{{- range $alert, $names := $silenced }}
+  {{- $all := true }}
+  {{- range $names }}
+    {{- if not (index $.Values.components .).paused }}{{ $all = false }}{{ end }}
+  {{- end }}
+  {{- if $all }}{{ $_ := set $drop $alert true }}{{ end }}
+{{- end }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -10,5 +31,20 @@ metadata:
     {{- end }}
 spec:
   {{- /* files/alerts.yaml holds Prometheus annotation templates, so it is included verbatim, not rendered. */}}
-  {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
+  {{- $file := .Files.Get "files/alerts.yaml" }}
+  {{- if not $drop }}
+  {{- $file | nindent 2 }}
+  {{- else }}
+  # Left out while their components are paused: {{ keys $drop | sortAlpha | join ", " }}.
+  groups:
+  {{- range (fromYaml $file).groups }}
+    {{- $rules := list }}
+    {{- range .rules }}
+      {{- if not (hasKey $drop (default "" .alert)) }}{{ $rules = append $rules . }}{{ end }}
+    {{- end }}
+    {{- if $rules }}
+    {{- list (set . "rules" $rules) | toYaml | nindent 4 }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
 {{- end }}
