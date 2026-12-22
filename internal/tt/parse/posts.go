@@ -244,7 +244,7 @@ func post(it gjson.Result, via ttv1.DiscoveredVia, o Options, rep *Report, dropp
 		p.Subtitles = append(p.Subtitles, st.Info)
 	}
 	if mu := it.Get("music"); mu.Exists() {
-		b.Music = music(mu, o, md, &b, dropped)
+		b.Music = music(mu, it.Get("author"), o, md, &b, dropped)
 		if b.Music != nil {
 			p.MusicId = proto.Int64(b.Music.MusicId)
 		}
@@ -353,7 +353,7 @@ func textExtra(it gjson.Result, o Options, dropped Dropped) ([]*ttv1.Hashtag, []
 	return tags, ranges
 }
 
-func music(mu gjson.Result, o Options, md mediaCtx, b *PostBundle, dropped Dropped) *ttv1.Music {
+func music(mu, author gjson.Result, o Options, md mediaCtx, b *PostBundle, dropped Dropped) *ttv1.Music {
 	id, ok, inRange := ID(mu.Get("id"))
 	if !ok {
 		if !inRange {
@@ -368,10 +368,22 @@ func music(mu gjson.Result, o Options, md mediaCtx, b *PostBundle, dropped Dropp
 		cm := md.link(c, ttv1.MediaKind_MEDIA_KIND_MUSIC_COVER, "original")
 		cm.MusicId, cm.MediaId = proto.Int64(id), MediaID(id, ttv1.MediaKind_MEDIA_KIND_MUSIC_COVER, "original")
 		cm.PostId = nil
+		if !madeBy(m, author) {
+			cm.UserId = 0 // whoever used the sound doesn't own its cover
+		}
 		m.CoverMediaId = cm.MediaId
 		b.Media = append(b.Media, cm)
 	}
 	return m
+}
+
+// madeBy reports whether a post's author made its sound, by the rule an
+// erasure goes by (internal/tt/erasure/sounds.go): an original under the
+// author's own name. TikTok names no maker's account.
+func madeBy(m *ttv1.Music, author gjson.Result) bool {
+	name := strings.TrimSpace(m.AuthorName)
+	return m.GetOriginal() && name != "" &&
+		(strings.EqualFold(name, strings.TrimSpace(author.Get("nickname").String())) || strings.EqualFold(name, author.Get("uniqueId").String()))
 }
 
 // mediaCtx builds a post's media records.

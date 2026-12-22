@@ -652,4 +652,5 @@ From the kickoff research (public sources only; details and citations in [`metho
   - Each request is answered on `lifecycle.erasure_outcomes.v1` in apply mode: `DONE`, `NOTHING_HELD` or `REFUSED`. tks's Kafka user needs Write on it.
   - TikTok's post answers name no account for an original sound's maker, so none is published. Sounds that are the account's by its own posts and held names lose name, title and cover for good.
   - Kept raw answers lose the account and keep everything else; one that can't be cleaned is deleted. New answers are cleaned before they are kept, by keyed hashes of the erased handles and secUids (migration `00029`). tks's S3 key must be able to list, overwrite and delete under `tks/` in the raw bucket. The first pass reads every kept object.
+  - A sound's cover no longer carries the account of a post that only used the sound: `account_id` is the maker's where the name shows it, else empty.
   - Alert `TksErasureFailing`.

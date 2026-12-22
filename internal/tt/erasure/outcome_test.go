@@ -375,3 +375,50 @@ func TestRawAnswers(t *testing.T) {
 		t.Errorf("answers %v", ans)
 	}
 }
+
+// Erasing someone who only used a sound leaves its cover alone; the cover of
+// a sound the erased account made goes even if someone else's post showed it
+// first. The published account follows the same rule.
+func TestSoundCoverOwner(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	t0 := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	e.seed(t, t0)
+	with := func(p *ttv1.Post, m int64) *ttv1.Post { p.MusicId = proto.Int64(m); return p }
+	owned := func(m *ttv1.Media, id int64) *ttv1.Media { m.UserId = id; return m }
+	again := soundCover(702, t0.Add(2*time.Minute))
+	again.SourceUrl = "https://example.org/s3.jpg"
+	mine := owned(soundCover(702, t0.Add(time.Minute)), subject)
+	mine.SourceUrl = "https://example.org/s2.jpg"
+	for _, batch := range [][]proto.Message{
+		// 701 is another's, used by the subject; 702 the subject's, seen
+		// first on another's post, then on their own, then on another's.
+		{sound(701, "Nick other", true, t0), soundCover(701, t0), with(post(31, subject, t0, "a"), 701)},
+		{sound(702, "Nick subject", true, t0), soundCover(702, t0), with(post(32, other, t0, "b"), 702)},
+		{mine, with(post(33, subject, t0, "c"), 702)},
+		{again},
+	} {
+		if err := e.sink.Write(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The account the ready events carry.
+	if n := e.one(t, `SELECT count(*) FROM media WHERE music_id = 701 AND user_id IS NULL OR music_id = 702 AND user_id = 7001`); n != 2 {
+		t.Error("the covers' accounts are not their makers'")
+	}
+	f := content.StoredFile{MediaID: soundCover(701, t0).MediaId, Kind: ttv1.MediaKind_MEDIA_KIND_MUSIC_COVER, MusicID: proto.Int64(701)}
+	if m := content.MediaReady(f, 1, content.Handoff{}); m.GetAccountId() != "" || m.GetOwnerId() != "tt:audio:701" {
+		t.Errorf("ready event of a cover without a maker: %v", m)
+	}
+	e.exec(t, `UPDATE media SET status = 'stored', s3_bucket = 'b', s3_key = 'tks/' || music_id WHERE music_id IN (701, 702)`)
+	e.handle(t, "req", "tt:account:7001", rep)
+	if err := e.applier(erasure.ModeApply, e.prod).Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.one(t, `SELECT count(*) FROM media WHERE music_id = 701 AND status = 'stored' AND source_url IS NOT NULL`); n != 1 {
+		t.Error("the cover of a sound the subject only used is going")
+	}
+	if n := e.one(t, `SELECT count(*) FROM media WHERE music_id = 702 AND status = 'ready' AND delete_after <= now()`); n != 1 {
+		t.Error("the cover of the subject's own sound stays")
+	}
+}
