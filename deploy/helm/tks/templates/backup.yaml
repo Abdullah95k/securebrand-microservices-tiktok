@@ -4,7 +4,7 @@
 # The daily database dump (M16; docs/runbooks/tks-backup.md): `tksctl
 # backup run` streams pg_dump of schema tt into s3.backup_bucket, logged in
 # as a read-only role. Its image (Dockerfile --target backup) carries
-# PostgreSQL 18's client.
+# PostgreSQL 19's client.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

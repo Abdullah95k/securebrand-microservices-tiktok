@@ -12,9 +12,9 @@ What the platform needs to deploy tks (M18, decision D-026: tks's first real run
 |---|---|---|---|---|
 | `registry.securebrand.internal/tks` | `deploy/docker/Dockerfile` | `runtime` (the last stage; also the default) | the repository root (`.`) | every component except the signer, and the migrate hook |
 | `registry.securebrand.internal/tks-browser` | `deploy/docker/Dockerfile` | `browser` (Debian with Chromium) | the repository root (`.`) | `tks-signer` only |
-| `registry.securebrand.internal/tks-backup` | `deploy/docker/Dockerfile` | `backup` (`postgres:18-alpine` with `tksctl`) | the repository root (`.`) | the daily backup CronJob (M16) |
+| `registry.securebrand.internal/tks-backup` | `deploy/docker/Dockerfile` | `backup` (`postgres:19-alpine` with `tksctl`) | the repository root (`.`) | the daily backup CronJob (M16) |
 
-The first two hold every tks binary (`/usr/local/bin/tks-*`, `tksctl`); the backup image holds `tksctl` with PostgreSQL 18's `pg_dump` and `pg_restore`. Tag all three with the pinned commit's SHA. CI builds and scans all three on every change (Trivy: a critical vulnerability with a fix fails the build).
+The first two hold every tks binary (`/usr/local/bin/tks-*`, `tksctl`); the backup image holds `tksctl` with PostgreSQL 19's `pg_dump` and `pg_restore`. Tag all three with the pinned commit's SHA. CI builds and scans all three on every change (Trivy: a critical vulnerability with a fix fails the build).
 
 ## 3. Chart
 

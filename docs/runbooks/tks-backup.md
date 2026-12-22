@@ -53,7 +53,7 @@ kubectl -n tks logs job/tks-backup-now
 
 2. By what it says:
    - `no bucket`: `S3_BUCKET_BACKUPS` is missing from `platform-credentials` (the platform's).
-   - `pg_dump is version …, the server …`: the backup image is older than the server; rebuild it from the pinned commit (its base is `postgres:18-alpine`).
+   - `pg_dump is version …, the server …`: the backup image is older than the server; rebuild it from the pinned commit (its base is `postgres:19-alpine`).
    - `permission denied for table …`: the read-only role lacks a right; run `tksctl migrate up` (the migrate hook does, on every sync), which grants `tks_reader` every table.
    - `DeadlineExceeded` (the job ran 6 hours): the database outgrew the window; raise `backup.activeDeadlineSeconds`.
    - The object store refused the upload: its credentials or the bucket (the platform's).

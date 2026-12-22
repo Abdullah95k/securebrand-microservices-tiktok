@@ -35,7 +35,7 @@ x-tks: &tks
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment: {POSTGRES_USER: tks, POSTGRES_PASSWORD: tks, POSTGRES_DB: tks}
     ports: ["127.0.0.1:5432:5432"]
     healthcheck: {test: ["CMD", "pg_isready", "-U", "tks"], interval: 2s, retries: 30}

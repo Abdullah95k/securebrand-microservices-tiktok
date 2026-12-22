@@ -12,7 +12,7 @@ image:
   # The browser image's repository when it is not image.repository's
   # (the production platform names its images apart).
   browserRepository: ""
-  # Image built with `--target backup` (tksctl with PostgreSQL 18's
+  # Image built with `--target backup` (tksctl with PostgreSQL 19's
   # pg_dump), for the backup CronJob; its repository defaults to
   # image.repository.
   backupRepository: ""

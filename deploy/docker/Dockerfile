@@ -26,11 +26,11 @@ EXPOSE 8080 9090
 # shares the pod's process namespace instead (its command bypasses this).
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/tks-signer"]
 
-# `--target backup`: tksctl with PostgreSQL 18's pg_dump and pg_restore,
+# `--target backup`: tksctl with PostgreSQL 19's pg_dump and pg_restore,
 # for the backup CronJob (`tksctl backup run`; M16, runbook
 # docs/runbooks/tks-backup.md). The client must be the server's major
 # version or newer.
-FROM postgres:18-alpine AS backup
+FROM postgres:19-alpine AS backup
 # The server's own entrypoint and its gosu are never run here (tksctl is the
 # entrypoint, as a non-root user): removed, so the image scan has nothing of
 # theirs to report.

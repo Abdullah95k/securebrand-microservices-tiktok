@@ -654,3 +654,4 @@ From the kickoff research (public sources only; details and citations in [`metho
   - Kept raw answers lose the account and keep everything else; one that can't be cleaned is deleted. New answers are cleaned before they are kept, by keyed hashes of the erased handles and secUids (migration `00029`). tks's S3 key must be able to list, overwrite and delete under `tks/` in the raw bucket. The first pass reads every kept object.
   - A sound's cover no longer carries the account of a post that only used the sound: `account_id` is the maker's where the name shows it, else empty.
   - Alert `TksErasureFailing`.
+- **2026-12-23 (M12 build session, for the platform):** **the backup image has PostgreSQL 19's client.** The production server runs 19.0 and the image had 18, so `tks-backup` refused to run. CI and the dev stack now run 19 as well, as production does. A dev stack made before this starts with an empty database; the old one stays in the volume under `18/`.
