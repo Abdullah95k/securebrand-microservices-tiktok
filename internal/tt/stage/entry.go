@@ -66,7 +66,7 @@ func (s *EntryStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	q, _ := d.Client.Registry.Get(listQuery)
 	resp, err := d.Client.Do(ctx, id, graphql.Request{Query: listQuery,
 		Vars:   map[string]any{"sec_uid": sc.SecUid, "count": d.Cfg.TT.ListPageSize, "cursor": d.now().Add(time.Second).UnixMilli()},
-		PageID: sc.UserId, Lane: topics.LaneName(t.Lane), Referer: profileURL(id, sc.Username)})
+		PageID: sc.UserId, Lane: topics.LaneName(t.Lane), Referer: d.referer(ctx, id, sc.Username)})
 	c["requests"]++
 	if err != nil {
 		c["transport_errors"]++

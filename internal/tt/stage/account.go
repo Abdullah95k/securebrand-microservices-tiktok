@@ -153,7 +153,7 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		resp, err := d.Client.Do(ctx, id, graphql.Request{Query: listQuery,
 			Vars:   map[string]any{"sec_uid": sc.SecUid, "count": d.Cfg.TT.ListPageSize, "cursor": cursor},
 			PageID: sc.UserId, PageBucket: listBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane),
-			Referer: profileURL(id, sc.Username)})
+			Referer: d.referer(ctx, id, sc.Username)})
 		c["requests"]++
 		if err != nil {
 			c["transport_errors"]++
@@ -313,8 +313,8 @@ func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tksta
 		return Outcome{}, false
 	}
 	if sc.Username == "" {
-		if sc.SecUid != "" && id.Bootstrapped() {
-			return Outcome{}, false // the list's author names it
+		if sc.SecUid != "" {
+			return d.borrow(ctx, t, id, "", c) // the list's author names it
 		}
 		return Outcome{Result: Fail, Reason: "account unresolved: no username to load its page", Counters: c}, true
 	}
@@ -339,8 +339,8 @@ func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tksta
 		// A renamed account's old username, or one gone: the list (by its
 		// secUid) tells which.
 		c["profile_unavailable"]++
-		if sc.SecUid != "" && id.Bootstrapped() {
-			return Outcome{}, false
+		if sc.SecUid != "" {
+			return d.borrow(ctx, t, id, "", c)
 		}
 		if t.Attempt+1 < confirmUnavailable {
 			return retry(t, "", "30s", pl.Reason, c), true
@@ -358,8 +358,8 @@ func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tksta
 			// No account under this username: renamed (the list, by its
 			// secUid, names the new one) or gone.
 			c["profile_unavailable"]++
-			if sc.SecUid != "" && id.Bootstrapped() {
-				return Outcome{}, false
+			if sc.SecUid != "" {
+				return d.borrow(ctx, t, id, "", c)
 			}
 			return s.unavailable(ctx, t, sc, res.Status, c), true
 		}
@@ -400,10 +400,14 @@ func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tksta
 const confirmUnavailable = 3
 
 // bootstrap gives an identity without page values (a continuation's, or a
-// retry's) its values, from the account's own page.
+// retry's) its values, from the account's own page, or a known account's
+// when only its secUid is known.
 func (s *AccountStage) bootstrap(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity, cursor string, c map[string]int64) (Outcome, bool) {
 	d := s.D
 	if sc.Username == "" {
+		if sc.SecUid != "" {
+			return d.borrow(ctx, t, id, cursor, c)
+		}
 		return Outcome{Result: Fail, Reason: "account unresolved: no username to load its page", Counters: c}, true
 	}
 	pl, err := d.Loader.Bootstrap(ctx, id, profileURL(id, sc.Username))
