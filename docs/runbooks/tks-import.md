@@ -28,6 +28,8 @@ Then the same without `--dry-run`. The report (JSON) says:
 
 What tks cleans before checking a line: byte-order marks, zero-width spaces and joiners, direction marks, Windows line ends, full-width characters (`＠`). Usernames are lowercased.
 
+A secUid is the safest reference: it never changes, while a username can pass to someone else. An account known only by its secUid has no page to load, so its first read starts on a canary account's page (`tt.canary.accounts`) and takes the username from the list. Don't mix both for one account in the same list: until the account has been read, its username and its secUid make two schedules.
+
 A missing account or a typo is registered: its first read finds TikTok's code, and it gets the lighter checks below. A private account likewise.
 
 It runs about 3 ms a line (10,000 lines in under 30 s in the tests), 500 lines a transaction. If it stops halfway, run it again: finished lines come back `already_monitored`. Files above 500,000 lines must be split. Two imports at once are two batches.

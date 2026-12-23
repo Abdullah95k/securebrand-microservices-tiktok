@@ -294,6 +294,47 @@ func TestAccountChanges(t *testing.T) {
 	}
 }
 
+// An account asked for by secUid alone is read on a system that has nothing
+// yet (2026-12-23: 60 backfills failed for good): each identity starts on a
+// canary account's page, and the list names the account. The same holds for
+// an account whose stored username is gone. Without any known page the task
+// waits and never fails for good.
+func TestSecUidOnlyFirstRead(t *testing.T) {
+	h := newHarness(t, tttest.Options{Spec: fakett.Spec{Seed: 7, Accounts: 3, PostsPerAccount: 20, PostSpacing: 10 * time.Hour}})
+	accs := h.env.World.Accounts()
+	acc, canary := accs[0], accs[1]
+	h.d.Cfg.TT.Canary.Accounts = nil
+
+	id, err := h.d.identity(context.Background(), "list", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := task.NewAccount("none", tkstaskv1.Lane_LANE_P2, commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("sec:"+acc.SecUID),
+		task.DefaultLimits(h.d.Cfg.Limits, h.d.Cfg.TT, true))
+	out, stop := (&AccountStage{D: h.d}).profile(context.Background(), tk, tk.GetAccount(), id, map[string]int64{})
+	h.d.Pool.Release(id)
+	if !stop || out.Result != Retry {
+		t.Fatalf("without a known page: %+v, want a retry", out)
+	}
+
+	h.d.Cfg.TT.Canary.Accounts = []string{canary.Username}
+	st := h.check("sec", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("sec:"+acc.SecUID))
+	if st.Counters["borrowed_pages"] == 0 || st.Counters["tasks_failed"] != 0 || st.Counters["lists_first_post"] != 1 {
+		t.Fatalf("counters %v", st.Counters)
+	}
+	if n := len(posts(h, "sec")); n != len(acc.Posts) {
+		t.Errorf("%d posts, want %d", n, len(acc.Posts))
+	}
+	for _, a := range accounts(h, "sec") {
+		if a.UserId != acc.UID || a.Username != acc.Username {
+			t.Errorf("published account %d %q, want only the one asked for", a.UserId, a.Username)
+		}
+	}
+	if len(accounts(h, "sec")) == 0 {
+		t.Error("the list did not name the account")
+	}
+}
+
 // TikTok's occasional list errors (statusCode 10102), rate limits, its
 // list window (a week before the cursor, so a quiet month answers empty
 // pages) and every task delivered twice still give every post once, and
