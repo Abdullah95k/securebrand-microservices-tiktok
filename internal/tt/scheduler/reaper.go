@@ -39,7 +39,7 @@ type Reaper struct {
 	// MaxAgeBackfill is MaxAge for the backfill lane (p2; 0: MaxAge). Its
 	// jobs wait for days behind others or while the budget pauses them, and
 	// closing one drops its posts' unread comments until a metrics walk
-	// comes by (2026-12-25: 3,257 posts).
+	// comes by.
 	MaxAgeBackfill time.Duration
 	// Backlog returns the tasks waiting per lane (TaskBacklog); nil takes
 	// every lane to be empty.

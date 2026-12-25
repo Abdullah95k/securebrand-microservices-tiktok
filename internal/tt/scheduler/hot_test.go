@@ -2,13 +2,16 @@ package scheduler
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
 )
 
 // A HOT account's checks come every tt.hot.interval, the others' and, with
@@ -94,7 +97,7 @@ func TestHotCheckBesideWalk(t *testing.T) {
 		t.Fatalf("next tick's job %s, want the check beside the walk", mode)
 	}
 	f := &Finalizer{DB: e.db, Cfg: e.cfg, Now: func() time.Time { return now.Add(time.Hour) }}
-	if err := f.schedule(ctx, walk, "completed", dispatch.ModeRefresh, params, now, &dispatch.Account{UserID: 70, Status: "active"}); err != nil {
+	if err := f.schedule(ctx, walk, "completed", dispatch.ModeRefresh, params, now, &dispatch.Account{UserID: 70, Status: "active"}, true); err != nil {
 		t.Fatal(err)
 	}
 	var raw []byte
@@ -134,7 +137,7 @@ func TestOvertakenCheckCounts(t *testing.T) {
 		{"completed", at.Add(5 * time.Hour), at.Add(5 * time.Hour)},
 		{"completed", at.Add(2 * time.Hour), at.Add(5 * time.Hour)}, // never back
 	} {
-		if err := f.schedule(ctx, older, c.final, dispatch.ModeIncremental, nil, c.created, acc); err != nil {
+		if err := f.schedule(ctx, older, c.final, dispatch.ModeIncremental, nil, c.created, acc, true); err != nil {
 			t.Fatal(err)
 		}
 		var got time.Time
@@ -189,4 +192,76 @@ func TestReaperLeavesQueuedBackfills(t *testing.T) {
 	check("tasks waiting", map[string]string{"backfill of 2 days": "running", "backfill of 7 days": "partial", "check of 2 days": "partial"})
 	waiting = nil
 	check("queue empty", map[string]string{"backfill of 2 days": "partial"})
+}
+
+// Only a job that read a post list to its end stands for a metrics walk,
+// and a backfill cancelled on its way makes the walks due again: they bring
+// the comments it left (2026-12-25). The one-off deploy/sql/walk-again.sql
+// does the same for accounts with unread posts, and leaves others alone.
+func TestWalksOnlyWhenRead(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	job := uuid.New()
+	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status) VALUES (72, 'SEC72', 'walked', '\x01', 'active')`)
+	e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, user_id, params, status, created_at, dispatched_at)
+		VALUES ($1, 'backfill', 3, 'full', 'u:walked', 72, '{}', 'running', now(), now())`, job)
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, last_job_id)
+		VALUES ('u:walked', 72, 9900, now(), now(), $1)`, job)
+	f := &Finalizer{DB: e.db, Cfg: e.cfg}
+	due := func() bool {
+		t.Helper()
+		var raw []byte
+		if err := e.db.QueryRow(ctx, `SELECT walks FROM account_schedule`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		w, ok := DueWalk(e.cfg.TT.Freshness.MetricsWalks, Walks(raw), time.Now())
+		return ok && w.Back == 365*24*time.Hour
+	}
+	for _, c := range []struct {
+		name, final string
+		counters    map[string]int64
+		due         bool
+	}{
+		{"failed first read", "partial", map[string]int64{"tasks_failed": 1}, true},
+		{"finished backfill", "completed", map[string]int64{"lists_age": 1}, false},
+		{"cancelled backfill", "cancelled", map[string]int64{"lists_age": 1}, true},
+	} {
+		if err := f.schedule(ctx, job, c.final, dispatch.ModeFull, nil, time.Now(), &dispatch.Account{UserID: 72, Status: "active"},
+			listRead(c.counters)); err != nil {
+			t.Fatal(err)
+		}
+		if got := due(); got != c.due {
+			t.Errorf("after a %s the year's walk is due: %v, want %v", c.name, got, c.due)
+		}
+	}
+
+	sql, err := os.ReadFile("../../../deploy/sql/walk-again.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ttstore.EnsurePartitions(ctx, e.db, time.Now().UTC(),
+		store.PartitionWindow{MonthsBack: 1, MonthsAhead: 1, DaysBack: 1, DaysAhead: 1}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE account_schedule SET walks = jsonb_build_object('31536000', now(), '2592000', now())`)
+	for _, c := range []struct {
+		state string
+		want  int64
+	}{{"complete", 0}, {"partial", 1}, {"partial", 0}} { // the last: run again
+		if c.want == 0 && c.state == "complete" {
+			e.exec(t, `INSERT INTO posts (post_id, user_id, kind, created_at, status, comment_count, comments_state, content_hash, first_seen_at, last_seen_at)
+				VALUES (1, 72, 'video', date_trunc('month', now()), 'visible', 5, 'complete', '\x01', now(), now())`)
+		}
+		e.exec(t, `UPDATE posts SET comments_state = $1`, c.state)
+		var n int64
+		if err := e.db.QueryRow(ctx, string(sql)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != c.want {
+			t.Errorf("walk-again.sql with a %s post: %d accounts, want %d", c.state, n, c.want)
+		}
+	}
+	if !due() {
+		t.Error("walk-again.sql did not make the year's walk due")
+	}
 }
