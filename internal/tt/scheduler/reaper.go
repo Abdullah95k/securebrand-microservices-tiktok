@@ -36,6 +36,11 @@ type Reaper struct {
 	// them, not lost, and it is left alone until MaxAge.
 	After  time.Duration
 	MaxAge time.Duration
+	// MaxAgeBackfill is MaxAge for the backfill lane (p2; 0: MaxAge). Its
+	// jobs wait for days behind others or while the budget pauses them, and
+	// closing one drops its posts' unread comments until a metrics walk
+	// comes by (2026-12-25: 3,257 posts).
+	MaxAgeBackfill time.Duration
 	// Backlog returns the tasks waiting per lane (TaskBacklog); nil takes
 	// every lane to be empty.
 	Backlog func(context.Context) (map[int16]int64, error)
@@ -77,11 +82,13 @@ func stalled(st jobs.Status, queued, overdue bool, after time.Duration, now time
 // tt.job.v1.
 func (r *Reaper) Tick(ctx context.Context) error {
 	maxAge := max(r.MaxAge, r.After)
+	maxAgeP2 := max(r.MaxAgeBackfill, maxAge)
 	page := cmp.Or(r.PageSize, 500)
 	rows, err := r.DB.Query(ctx, `SELECT job_id, kind, mode, account_ref, coalesce(user_id, 0), created_at, lane,
-			created_at < now() - $2::interval FROM jobs
+			created_at < now() - CASE WHEN lane = $6 THEN $7::interval ELSE $2::interval END FROM jobs
 		WHERE status IN ('running','cancelling') AND created_at < now() - $1::interval AND (created_at, job_id) > ($3, $4)
-		ORDER BY created_at, job_id LIMIT $5`, r.After.String(), maxAge.String(), r.afterCreated, r.afterID, page)
+		ORDER BY created_at, job_id LIMIT $5`, r.After.String(), maxAge.String(), r.afterCreated, r.afterID, page,
+		int16(tkstaskv1.Lane_LANE_P2), maxAgeP2.String())
 	if err != nil {
 		return err
 	}

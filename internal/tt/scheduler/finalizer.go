@@ -547,12 +547,16 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 	if final == "cancelled" {
 		return nil
 	}
-	if len(walks) > 0 {
-		// A check started beside the walk is the account's last job by now:
-		// the walk counts all the same, or it would be due again at once.
-		if _, err := f.DB.Exec(ctx, `UPDATE account_schedule s SET walks = s.walks || $2::jsonb FROM jobs j
+	if ok {
+		// A check started beside this job is the account's last job by now.
+		// This one counts all the same: its walks would be due again at once,
+		// and an account whose checks always overlap (their comment reads
+		// outlast the interval) would look unchecked for good.
+		if _, err := f.DB.Exec(ctx, `UPDATE account_schedule s SET walks = s.walks || $2::jsonb,
+				last_success_at = greatest(s.last_success_at, $3)
+			FROM jobs j
 			WHERE j.job_id = $1 AND j.kind IN ('scheduled', 'backfill') AND s.account_ref = j.account_ref
-			  AND s.last_job_id IS DISTINCT FROM $1`, jid, wb); err != nil {
+			  AND s.last_job_id IS DISTINCT FROM $1`, jid, wb, created); err != nil {
 			return err
 		}
 	}

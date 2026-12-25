@@ -791,6 +791,21 @@ groups:
             or the node ran short of disk or memory. Its replacement starts
             elsewhere; find the reason in kubectl describe.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-deploy.md#scratch-volume-near-its-limit
+      - alert: TksMediaQueueStuck
+        # Files wait and hardly any ends (retries don't count): a task holds
+        # its partition, or the store or the network is down.
+        expr: |
+          sum(tks:leader:kafka_consumer_lag{group="tks-tt-media-downloader"}) > 5000
+          and sum(increase(tks_media_download_total{outcome!="retry"}[30m])) < 1000
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} media files wait and hardly any is downloaded"
+          description: >-
+            TikTok's picture and video links expire within a day or two, so
+            files left waiting are lost until their post or comment is read
+            again. The log line "kafka: handler failed; retrying" says why.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-media.md#the-queue-is-stuck
       - alert: TksBackupMissing
         expr: |
           time() - max(kube_cronjob_status_last_successful_time{namespace="tks", cronjob=~".*-backup"}) > 26 * 3600

@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -78,7 +79,14 @@ type Downloader struct {
 	// picture is never downloaded again, and their other media is stored
 	// under the stand-in. nil checks nothing.
 	Erasure Suppressor
-	Now     func() time.Time
+	// Reachable reports whether TikTok answers from here at all (nil: a
+	// connection to www.tiktok.com): a link that keeps failing is given up
+	// only then, so an outage of DNS or egress fails no file.
+	Reachable func(ctx context.Context) bool
+	// RetryPause is the pause after a link's first failed try, doubled each
+	// time (1 s).
+	RetryPause time.Duration
+	Now        func() time.Time
 }
 
 // Suppressor is the erasure check (erasure.Suppressor.Media): drop is true
@@ -94,6 +102,7 @@ func NewHTTPClient() *http.Client {
 		Timeout: 5 * time.Minute,
 		Transport: &http.Transport{
 			Proxy:               nil,
+			DialContext:         (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			MaxIdleConnsPerHost: 64,
 			IdleConnTimeout:     90 * time.Second,
 		},
@@ -154,6 +163,81 @@ var errRefused = errors.New("source refused")
 
 type permanentError struct{ error }
 
+// sourceError is a failure of the file's own host or link, not of tks's
+// store: DNS, connection, a status, a body cut short.
+type sourceError struct{ error }
+
+func (e sourceError) Unwrap() error { return e.error }
+
+// A link is tried sourceTries times, or until sourceTime has passed.
+const (
+	sourceTries = 5
+	sourceTime  = 3 * time.Minute
+)
+
+// fetch downloads the file, and gives up on a link that keeps failing: a
+// record retried without end holds its whole partition (2026-12-25: seven
+// pictures on hosts that no longer exist held 104,000 files). A host whose
+// name does not exist is given up at once. A failure of tks's own store, or
+// any while TikTok can't be reached at all, is left to the consumer, which
+// retries it for as long as it lasts.
+func (d *Downloader) fetch(ctx context.Context, sc *tkstaskv1.MediaScope) (*commonv1.S3Object, error) {
+	pause := d.RetryPause
+	if pause <= 0 {
+		pause = time.Second
+	}
+	start := time.Now()
+	for try := 1; ; try++ {
+		obj, err := d.download(ctx, sc)
+		var se sourceError
+		if err == nil || ctx.Err() != nil || !errors.As(err, &se) {
+			return obj, err
+		}
+		var dns *net.DNSError
+		if (errors.As(err, &dns) && dns.IsNotFound) || try >= sourceTries || time.Since(start) > sourceTime {
+			if d.reachable(ctx) {
+				return nil, permanentError{fmt.Errorf("given up after %d tries: %w", try, err)}
+			}
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(pause):
+		}
+		pause *= 2
+	}
+}
+
+func (d *Downloader) reachable(ctx context.Context) bool {
+	if d.Reachable != nil {
+		return d.Reachable(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", "www.tiktok.com:443")
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// sourceBody notes an error of reading the file from its host, which the
+// store's upload would otherwise report as its own.
+type sourceBody struct {
+	r   io.Reader
+	err error
+}
+
+func (b *sourceBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.err = err
+	}
+	return n, err
+}
+
 // Handle implements kafka.Handler.
 func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 	var t tkstaskv1.Task
@@ -209,7 +293,7 @@ func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 		return d.markFailed(ctx, m, "source_expired", "source url expired before download")
 	}
 	start := time.Now()
-	obj, err := d.download(ctx, sc)
+	obj, err := d.fetch(ctx, sc)
 	switch {
 	case errors.Is(err, errRefused):
 		outcome := "expired"
@@ -390,7 +474,7 @@ func (d *Downloader) download(ctx context.Context, sc *tkstaskv1.MediaScope) (*c
 		if errors.As(err, &ue) {
 			ue.URL = bareURL(ue.URL)
 		}
-		return nil, err
+		return nil, sourceError{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch {
@@ -399,7 +483,7 @@ func (d *Downloader) download(ctx context.Context, sc *tkstaskv1.MediaScope) (*c
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, permanentError{fmt.Errorf("http %d", resp.StatusCode)}
 	case resp.StatusCode >= 400:
-		return nil, fmt.Errorf("http %d", resp.StatusCode)
+		return nil, sourceError{fmt.Errorf("http %d", resp.StatusCode)}
 	}
 	if d.MaxBytes > 0 && resp.ContentLength > d.MaxBytes {
 		return nil, permanentError{fmt.Errorf("object too large: %d bytes", resp.ContentLength)}
@@ -411,13 +495,17 @@ func (d *Downloader) download(ctx context.Context, sc *tkstaskv1.MediaScope) (*c
 	ct = strings.TrimSpace(strings.SplitN(ct, ";", 2)[0])
 	key := d.Prefix + ObjectKey(m, ct)
 	h := sha256.New()
-	var src io.Reader = resp.Body
+	body := &sourceBody{r: resp.Body}
+	var src io.Reader = body
 	if d.MaxBytes > 0 {
-		src = io.LimitReader(resp.Body, d.MaxBytes+1)
+		src = io.LimitReader(body, d.MaxBytes+1)
 	}
 	info, err := d.S3.PutObject(ctx, d.Bucket, key, io.TeeReader(src, h), resp.ContentLength, minio.PutObjectOptions{
 		ContentType: ct, PartSize: 8 << 20, UserMetadata: map[string]string{"media-id": m.MediaId, "platform": "tiktok"},
 	})
+	if body.err != nil {
+		return nil, sourceError{fmt.Errorf("body: %w", body.err)}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("s3 put: %w", err)
 	}

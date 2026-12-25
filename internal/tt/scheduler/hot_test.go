@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
 )
 
@@ -103,4 +104,89 @@ func TestHotCheckBesideWalk(t *testing.T) {
 	if w, due := DueWalk(e.cfg.TT.Freshness.MetricsWalks, Walks(raw), now.Add(2*time.Hour)); due {
 		t.Errorf("the finished walk is due again (%v back)", w.Back)
 	}
+}
+
+// A check overtaken by the next one (its comment reads outlast the
+// interval) still counts as the account's last success, or an account whose
+// checks always overlap would look unchecked for good
+// (TksAccountUncheckedLong, 2026-12-25). A failed or cancelled one does not.
+func TestOvertakenCheckCounts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Second).Add(-8 * time.Hour)
+	older, newer := uuid.New(), uuid.New()
+	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status) VALUES (71, 'SEC71', 'busy', '\x01', 'active')`)
+	for _, id := range []uuid.UUID{older, newer} {
+		e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, user_id, params, status, created_at, dispatched_at)
+			VALUES ($1, 'scheduled', 2, 'incremental', 'u:busy', 71, '{}', 'running', now(), now())`, id)
+	}
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, last_success_at, last_job_id)
+		VALUES ('u:busy', 71, 9900, now(), now(), $1, $2)`, at, newer)
+	f := &Finalizer{DB: e.db, Cfg: e.cfg}
+	acc := &dispatch.Account{UserID: 71, Status: "active"}
+	for _, c := range []struct {
+		final   string
+		created time.Time
+		want    time.Time
+	}{
+		{"failed", at.Add(time.Hour), at},
+		{"cancelled", at.Add(time.Hour), at},
+		{"completed", at.Add(5 * time.Hour), at.Add(5 * time.Hour)},
+		{"completed", at.Add(2 * time.Hour), at.Add(5 * time.Hour)}, // never back
+	} {
+		if err := f.schedule(ctx, older, c.final, dispatch.ModeIncremental, nil, c.created, acc); err != nil {
+			t.Fatal(err)
+		}
+		var got time.Time
+		if err := e.db.QueryRow(ctx, `SELECT last_success_at FROM account_schedule`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(c.want) {
+			t.Errorf("after a %s check overtaken by the next: last success %v, want %v", c.final, got.UTC(), c.want)
+		}
+	}
+}
+
+// A backfill waiting in its queue for days is not closed: closing it drops
+// its posts' unread comments. A check as old is, and so is a backfill past
+// its own limit, or one of any age with nothing left in the queue.
+func TestReaperLeavesQueuedBackfills(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ids := map[string]uuid.UUID{}
+	for _, j := range []struct {
+		name string
+		lane int16
+		age  time.Duration
+	}{{"backfill of 2 days", int16(tkstaskv1.Lane_LANE_P2), 48 * time.Hour}, {"backfill of 7 days", int16(tkstaskv1.Lane_LANE_P2), 168 * time.Hour}, {"check of 2 days", int16(tkstaskv1.Lane_LANE_P1), 48 * time.Hour}} {
+		id := uuid.New()
+		ids[j.name] = id
+		e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, params, status, created_at, dispatched_at)
+			VALUES ($1, 'scheduled', $2, 'full', 'u:x', '{}', 'running', now() - $3::interval, now())`, id, j.lane, j.age.String())
+		if err := e.trk.Spawn(ctx, id.String(), "t1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting := map[int16]int64{int16(tkstaskv1.Lane_LANE_P1): 5, int16(tkstaskv1.Lane_LANE_P2): 5}
+	r := &Reaper{DB: e.db, Jobs: e.trk, Producer: e.prod, After: time.Millisecond, MaxAge: 24 * time.Hour, MaxAgeBackfill: 144 * time.Hour,
+		Backlog: func(context.Context) (map[int16]int64, error) { return waiting, nil }}
+	time.Sleep(1100 * time.Millisecond) // activity is kept in seconds
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		if err := r.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for name, w := range want {
+			var got string
+			if err := e.db.QueryRow(ctx, `SELECT status FROM jobs WHERE job_id = $1`, ids[name]).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != w {
+				t.Errorf("%s: %s is %s, want %s", when, name, got, w)
+			}
+		}
+	}
+	check("tasks waiting", map[string]string{"backfill of 2 days": "running", "backfill of 7 days": "partial", "check of 2 days": "partial"})
+	waiting = nil
+	check("queue empty", map[string]string{"backfill of 2 days": "partial"})
 }

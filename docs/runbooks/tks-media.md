@@ -48,3 +48,13 @@ With `tt.content.enabled` on, every announcement also goes on **`content.media.r
 2. Only videos: check that the crawler's identities still get a `tt_chain_token` from their page loads (fakett and the probe's `video_chain_cookie` step show how), and whether the downloads succeed from the crawl tier's exits (a Phase 0 measurement).
 
 `outcome="expired"` counts links that had expired before the download: the downloader is behind the crawler (`media.concurrency`) or the task waited too long.
+
+## The queue is stuck
+
+`TksMediaQueueStuck`: more than 5,000 files wait and fewer than 1,000 ended in 30 minutes. Links expire within a day or two, so this can't wait for days.
+
+1. Look at tks-media-downloader's log for `kafka: handler failed; retrying`, by error. A record that is retried without end holds its partition.
+2. `s3 put` or a database error: tks's own store. It is retried until it works again; fix the store.
+3. An error of the file's host (DNS, connection, a status): a link is tried five times, or for three minutes, and a host whose name doesn't exist once. Then the file is marked `failed` and the queue goes on, but only while `www.tiktok.com` can be reached. So if such errors repeat, the pods have no way out: check DNS and egress.
+
+A `failed` file is queued again when its post, or a comment of that author, is read again.

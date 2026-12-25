@@ -18,7 +18,8 @@ sum(increase(tks_checks_total{kind=~"check|walk",result=~"completed|partial",win
 
 **`TksChecksMissingWindow`** (under 99 % over a day, with more than 100 checks) and **`TksAccountUncheckedLong`** (an account over 6 h):
 1. Split by result: `sum by (result, window) (increase(tks_checks_total{kind=~"check|walk"}[1d]))`. Many `failed`: TikTok is refusing (look at `tks_tt_requests_total` by class and the proxy tier). Many `late` with `completed`: the crawler is behind (`tks:leader:kafka_consumer_lag` of the `tks-tt-crawler-account-p1` group): add crawler capacity.
-2. Find the accounts: `SELECT account_ref, last_success_at, consecutive_failures FROM tt.account_schedule WHERE enabled ORDER BY last_success_at NULLS FIRST LIMIT 20;` and their last jobs' `error` in `tt.jobs`.
+2. Counts first: [`deploy/sql/progress.sql`](../../deploy/sql/progress.sql) groups the unchecked accounts by the state of their last job, and shows open jobs, posts without comments and comments stored per hour (no account, ID or text). Three open checks (`checks_running` 3) mean the account waits for its own comment reads.
+   Find the accounts: `SELECT account_ref, last_success_at, consecutive_failures FROM tt.account_schedule WHERE enabled ORDER BY last_success_at NULLS FIRST LIMIT 20;` and their last jobs' `error` in `tt.jobs`.
 3. The request budget stretches the intervals of `scheduler.budget.stretch_tiers` when on-demand and scheduled traffic alone would overrun it (`tks:leader:budget_projected`); a stretched check is still `in` its (longer) interval, but new posts are then late (A2). tks's deployment sets `stretch_tiers: []` (the owner, 2026-11-05: over budget only backfills pause), so this happens only where that was left out.
 
 ## A1: daily account refresh

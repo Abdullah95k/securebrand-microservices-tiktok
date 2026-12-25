@@ -291,6 +291,10 @@ scheduler:
   # burst of backfills); then only once it is older than reaper_max_age.
   reaper_after: 30m
   reaper_max_age: 24h
+  # The same for the backfill lane, whose jobs wait for days behind others or
+  # while the budget pauses them (closing one drops its unread comments).
+  # Below the 7 days a job's task accounting is kept.
+  reaper_max_age_backfill: 144h
   partition_months_ahead: 3
   incremental_overlap: 24h
   # Adaptive tiers for pages registered without schedule.interval_hours:
