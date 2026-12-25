@@ -104,3 +104,44 @@ func TestHotCheckBesideWalk(t *testing.T) {
 		t.Errorf("the finished walk is due again (%v back)", w.Back)
 	}
 }
+
+// A check overtaken by the next one (its comment reads outlast the
+// interval) still counts as the account's last success, or an account whose
+// checks always overlap would look unchecked for good
+// (TksAccountUncheckedLong, 2026-12-25). A failed or cancelled one does not.
+func TestOvertakenCheckCounts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(time.Second).Add(-8 * time.Hour)
+	older, newer := uuid.New(), uuid.New()
+	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status) VALUES (71, 'SEC71', 'busy', '\x01', 'active')`)
+	for _, id := range []uuid.UUID{older, newer} {
+		e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, user_id, params, status, created_at, dispatched_at)
+			VALUES ($1, 'scheduled', 1, 'incremental', 'u:busy', 71, '{}', 'running', now(), now())`, id)
+	}
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, last_success_at, last_job_id)
+		VALUES ('u:busy', 71, 9900, now(), now(), $1, $2)`, at, newer)
+	f := &Finalizer{DB: e.db, Cfg: e.cfg}
+	acc := &dispatch.Account{UserID: 71, Status: "active"}
+	for _, c := range []struct {
+		final   string
+		created time.Time
+		want    time.Time
+	}{
+		{"failed", at.Add(time.Hour), at},
+		{"cancelled", at.Add(time.Hour), at},
+		{"completed", at.Add(5 * time.Hour), at.Add(5 * time.Hour)},
+		{"completed", at.Add(2 * time.Hour), at.Add(5 * time.Hour)}, // never back
+	} {
+		if err := f.schedule(ctx, older, c.final, dispatch.ModeIncremental, nil, c.created, acc); err != nil {
+			t.Fatal(err)
+		}
+		var got time.Time
+		if err := e.db.QueryRow(ctx, `SELECT last_success_at FROM account_schedule`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(c.want) {
+			t.Errorf("after a %s check overtaken by the next: last success %v, want %v", c.final, got.UTC(), c.want)
+		}
+	}
+}
