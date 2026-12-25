@@ -449,7 +449,7 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 		// wrote the next read (tt.follow_lists, tt.discovery_targets); a
 		// topic post is read once (tt.topic_reads).
 	default:
-		if err := f.schedule(ctx, jid, final, mode, params, created, acc); err != nil {
+		if err := f.schedule(ctx, jid, final, mode, params, created, acc, listRead(st.Counters)); err != nil {
 			return err
 		}
 	}
@@ -518,6 +518,18 @@ func checkKind(kind, mode string) string {
 	return "check"
 }
 
+// listRead reports whether the job read a post list to its end (the
+// account stage's stop counters): only then does it stand for a metrics
+// walk. A first read whose task failed ends partial with nothing read.
+func listRead(c map[string]int64) bool {
+	for _, stop := range []string{"first_post", "age", "watermark", "max_posts"} {
+		if c["lists_"+stop] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // schedule moves the account's schedule on after its job (the row whose
 // last job this was): its user id once known, the failure count that
 // stretches its interval, the last successful check, the metrics walks
@@ -527,14 +539,14 @@ func checkKind(kind, mode string) string {
 // (inactive_since), until a check finds it active (docs/tiktok/
 // discovery-plan.md §5.4). Walks count from when they ended; the last
 // success from when the check started.
-func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode string, params []byte, created time.Time, acc *dispatch.Account) error {
+func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode string, params []byte, created time.Time, acc *dispatch.Account, listRead bool) error {
 	ok := final == "completed" || final == "partial"
 	var p struct {
 		Walk string `json:"walk"`
 	}
 	_ = json.Unmarshal(params, &p)
 	walks := map[string]time.Time{}
-	if ok {
+	if ok && listRead {
 		walks = WalksDone(f.Cfg.TT.Freshness.MetricsWalks, mode, p.Walk, f.now())
 	}
 	wb, _ := json.Marshal(walks)
@@ -545,7 +557,16 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 		inactive, status = acc.Status != "active", acc.Status
 	}
 	if final == "cancelled" {
-		return nil
+		if mode != dispatch.ModeFull {
+			return nil
+		}
+		// A backfill cancelled on its way (the budget paused its lane) left
+		// posts' comments unread. The year's walk brings them, so it must be
+		// due, whatever an earlier read of the account recorded (2026-12-25:
+		// 26 cancelled, 2,700 posts left until the next week's walk).
+		_, err := f.DB.Exec(ctx, `UPDATE account_schedule s SET walks = '{}' FROM jobs j
+			WHERE j.job_id = $1 AND j.kind IN ('scheduled', 'backfill') AND s.account_ref = j.account_ref`, jid)
+		return err
 	}
 	if ok {
 		// A check started beside this job is the account's last job by now.

@@ -111,7 +111,7 @@ func TestInactiveChecks(t *testing.T) {
 		VALUES ('u:q', 1, 9900, $1, $1, $2)`, now.Add(9900*time.Second), jid)
 	check := func(status string, wantNext time.Duration, wantSince *time.Time) {
 		t.Helper()
-		if err := f.schedule(ctx, jid, "completed", dispatch.ModeIncremental, nil, clock, &dispatch.Account{UserID: 1, Status: status}); err != nil {
+		if err := f.schedule(ctx, jid, "completed", dispatch.ModeIncremental, nil, clock, &dispatch.Account{UserID: 1, Status: status}, true); err != nil {
 			t.Fatal(err)
 		}
 		var next time.Time
