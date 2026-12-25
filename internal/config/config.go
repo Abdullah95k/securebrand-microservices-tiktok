@@ -1132,6 +1132,9 @@ type Scheduler struct {
 	CoverageRecountAfter time.Duration `koanf:"coverage_recount_after"`
 	ReaperAfter          time.Duration `koanf:"reaper_after"`
 	ReaperMaxAge         time.Duration `koanf:"reaper_max_age"`
+	// ReaperMaxAgeBackfill is reaper_max_age for the backfill lane, below
+	// the 7 days a job's task accounting is kept.
+	ReaperMaxAgeBackfill time.Duration `koanf:"reaper_max_age_backfill"`
 	PartitionMonthsAhead int           `koanf:"partition_months_ahead"`
 	IncrementalOverlap   time.Duration `koanf:"incremental_overlap"`
 	// Adaptive tiers: pages registered without an explicit interval move

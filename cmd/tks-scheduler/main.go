@@ -88,6 +88,7 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	fin := &scheduler.Finalizer{DB: db, Jobs: tracker, Producer: producer, Cfg: cfg, Timeout: cfg.Scheduler.FinalizeTimeout}
 	admin := kadm.NewClient(producer.Client())
 	reaper := &scheduler.Reaper{DB: db, Jobs: tracker, Producer: producer, After: cfg.Scheduler.ReaperAfter, MaxAge: cfg.Scheduler.ReaperMaxAge,
+		MaxAgeBackfill: cfg.Scheduler.ReaperMaxAgeBackfill,
 		Backlog: func(ctx context.Context) (map[int16]int64, error) {
 			return scheduler.TaskBacklog(ctx, admin, cfg.Kafka.TopicPrefix)
 		}}
