@@ -90,6 +90,8 @@ A run costs, per canary account it needs: one profile page, one list call per li
 ## Signed calls refused
 
 `TksSignedCallsRefused`: TikTok refuses more than 10 % of the calls a signer page signed (`tks_signed_calls_total{result="refused"}`). The client already signs a refused call once more on another page (`tks_sign_retries_total`), and a page refused `tt.signer.max_refusals` times in a row is replaced (`tks_signer_page_closes_total{reason="refused"}`).
+Refused less often than that is normal: 6.0 % and 3.9 % in production in November, about 7 % while the first accounts were read in December. What counts is what the retry doesn't cure: `tks_signed_calls_total{result="refused"}` less `tks_sign_retries_total`, over all signed calls.
+
 1. Refusals in waves that a fresh page cures: pages go bad within minutes (C4, 2026-11-03). Lower `tt.signer.page_max_signs` or `page_max_age`.
 2. Refusals that no fresh page cures, and the canary's signed checks refused too: TikTok checks something new. Compare with the signer comparison (`tks-signers.md`) and the probe.
 
@@ -99,7 +101,7 @@ A run costs, per canary account it needs: one profile page, one list call per li
 
 ## Signer pages churn
 
-`TksSignerPagesChurn`: more than 60 pages an hour closed for `memory`, `refused` or `error` (`tks_signer_page_closes_total` by `reason`). Each new page is a TikTok page load through the tier and browser time.
+`TksSignerPagesChurn`: more than 60 pages an hour closed for `memory`, `killed`, `refused` or `error` (`tks_signer_page_closes_total` by `reason`), and more than one for every 25 calls signed. Pages wear out with use, so many closes in a busy hour are normal. Each new page is a TikTok page load through the tier and browser time.
 - `memory`: pages outgrow `tt.signer.max_page_mb`; check that `tt.signer.freeze` and `open_on: profile` are on (S2).
 - `killed`: pages passed `tt.signer.kill_page_mb` while signing and were closed mid-call (the guard); as for `memory`, and see [tks-signer memory](tks-deploy.md#tks-signer-memory).
 - `refused`: see [Signed calls refused](#signed-calls-refused).

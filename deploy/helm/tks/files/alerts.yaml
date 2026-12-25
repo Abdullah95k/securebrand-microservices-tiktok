@@ -628,7 +628,12 @@ groups:
             its own 2 GiB.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-canary.md#the-signer-is-saturated
       - alert: TksSignerPagesChurn
-        expr: sum(increase(tks_signer_page_closes_total{reason=~"memory|killed|refused|error"}[1h])) > 60
+        # Pages wear out with use (C4: refused after about 50 signatures), so
+        # the limit follows the calls signed: more than one page in 25 calls.
+        expr: |
+          sum(increase(tks_signer_page_closes_total{reason=~"memory|killed|refused|error"}[1h])) > 60
+          and sum(increase(tks_signer_page_closes_total{reason=~"memory|killed|refused|error"}[1h]))
+            > 0.04 * sum(increase(tks_signed_calls_total[1h]))
         for: 30m
         labels: {severity: warning}
         annotations:
