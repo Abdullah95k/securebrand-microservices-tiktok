@@ -91,6 +91,9 @@ backup:
   activeDeadlineSeconds: 21600
   # Retries of a failed dump (a new pod each, within activeDeadlineSeconds).
   backoffLimit: 1
+  # A finished job and its log are deleted after 26 hours, so an old failed
+  # run doesn't keep the cluster's failed-job alert alive.
+  ttlSecondsAfterFinished: 93600
   resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
 
 # The production platform's Secret (M18; values-production.yaml): its keys

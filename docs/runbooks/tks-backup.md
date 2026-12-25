@@ -39,7 +39,7 @@ kubectl -n tks logs job/tks-backup-now
 
 ## A backup failed
 
-`TksBackupFailed` (a backup job failed in the last day) or `TksBackupMissing` (no backup succeeded for 26 hours). Nothing is lost: the last good dump is still in the bucket.
+`TksBackupFailed` (a backup job failed in the last day) or `TksBackupMissing` (no backup succeeded for 26 hours). A finished job and its log are deleted after 26 hours (`backup.ttlSecondsAfterFinished`), so read the log the same day. Nothing is lost: the last good dump is still in the bucket.
 
 1. Read the failed job's log:
 

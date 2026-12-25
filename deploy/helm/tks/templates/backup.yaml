@@ -25,6 +25,7 @@ spec:
     spec:
       backoffLimit: {{ .Values.backup.backoffLimit }}
       activeDeadlineSeconds: {{ .Values.backup.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .Values.backup.ttlSecondsAfterFinished }}
       template:
         metadata:
           labels: {{- include "tks.selector" (dict "root" . "name" "backup") | nindent 12 }}
