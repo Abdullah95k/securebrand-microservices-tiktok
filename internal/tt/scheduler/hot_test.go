@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,7 +197,7 @@ func TestReaperLeavesQueuedBackfills(t *testing.T) {
 
 // Only a job that read a post list to its end stands for a metrics walk,
 // and a backfill cancelled on its way makes the walks due again: they bring
-// the comments it left (2026-12-25). The one-off deploy/sql/walk-again.sql
+// the comments it left (2026-12-25). The one-off migration 00030
 // does the same for accounts with unread posts, and leaves others alone.
 func TestWalksOnlyWhenRead(t *testing.T) {
 	e := newEnv(t)
@@ -235,10 +236,11 @@ func TestWalksOnlyWhenRead(t *testing.T) {
 		}
 	}
 
-	sql, err := os.ReadFile("../../../deploy/sql/walk-again.sql")
+	raw, err := os.ReadFile("../../../migrations/tt/00030_walk_again.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
+	sql, _, _ := strings.Cut(string(raw), "-- +goose Down")
 	if _, err := ttstore.EnsurePartitions(ctx, e.db, time.Now().UTC(),
 		store.PartitionWindow{MonthsBack: 1, MonthsAhead: 1, DaysBack: 1, DaysAhead: 1}); err != nil {
 		t.Fatal(err)
@@ -253,15 +255,15 @@ func TestWalksOnlyWhenRead(t *testing.T) {
 				VALUES (1, 72, 'video', date_trunc('month', now()), 'visible', 5, 'complete', '\x01', now(), now())`)
 		}
 		e.exec(t, `UPDATE posts SET comments_state = $1`, c.state)
-		var n int64
-		if err := e.db.QueryRow(ctx, string(sql)).Scan(&n); err != nil {
+		tag, err := e.db.Exec(ctx, sql)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if n != c.want {
-			t.Errorf("walk-again.sql with a %s post: %d accounts, want %d", c.state, n, c.want)
+		if n := tag.RowsAffected(); n != c.want {
+			t.Errorf("migration 00030 with a %s post: %d accounts, want %d", c.state, n, c.want)
 		}
 	}
 	if !due() {
-		t.Error("walk-again.sql did not make the year's walk due")
+		t.Error("migration 00030 did not make the year's walk due")
 	}
 }
