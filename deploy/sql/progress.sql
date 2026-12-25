@@ -47,10 +47,48 @@ SELECT w.key AS walk_seconds, date_trunc('hour', w.value::timestamptz) AS ended,
 FROM tt.account_schedule s, jsonb_each_text(s.walks) w WHERE s.enabled GROUP BY 1, 2 ORDER BY 1, 2;
 
 -- 3d. Jobs closed in the last two days, by how: "stalled" is the reaper's.
-SELECT lane, mode, status, coalesce(error->>'message', '') AS closed_because, count(*) AS jobs,
+--     Any other error reads "other": its text may name an account.
+SELECT lane, mode, status, CASE WHEN error IS NULL THEN '' WHEN error->>'message' IN ('stalled with pending tasks', 'job state lost')
+           THEN error->>'message' ELSE 'other' END AS closed_because, count(*) AS jobs,
        sum((error->>'pending_tasks')::bigint) AS tasks_dropped
 FROM tt.jobs WHERE finished_at > now() - interval '48 hours' GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC;
 
 -- 4. Comments first stored, by hour, for the last 12 hours.
 SELECT date_trunc('hour', first_seen_at) AS hour, count(*) AS comments
 FROM tt.comments WHERE first_seen_at > now() - interval '12 hours' GROUP BY 1 ORDER BY 1;
+
+-- 5. Posts whose comments were read to TikTok's end in the last 6 hours, by
+--    the count TikTok gives: how many have all but a tenth of it stored
+--    (roughly those a deletion check accepts), fewer, more, or none.
+SELECT CASE WHEN p.comment_count < 10 THEN '1: under 10' WHEN p.comment_count < 100 THEN '2: 10 to 99' ELSE '3: 100 and more' END AS size,
+       CASE WHEN p.created_at > now() - interval '30 days' THEN 'under 30 days' ELSE 'older' END AS age,
+       count(*) AS posts,
+       count(*) FILTER (WHERE x.stored BETWEEN 0.9 * p.comment_count AND 1.1 * p.comment_count) AS within_a_tenth,
+       count(*) FILTER (WHERE x.stored > 0 AND x.stored < 0.9 * p.comment_count) AS fewer,
+       count(*) FILTER (WHERE x.stored > 1.1 * p.comment_count) AS more, count(*) FILTER (WHERE x.stored = 0) AS none_stored,
+       sum(p.comment_count) AS comments_reported, sum(x.stored) AS comments_stored
+FROM tt.posts p JOIN tt.account_schedule s ON s.user_id = p.user_id
+CROSS JOIN LATERAL (SELECT coalesce(p.comments_collected, 0) + coalesce(p.replies_collected, 0) AS stored) x
+WHERE s.enabled AND p.comments_state = 'complete' AND p.comment_count > 0 AND p.comments_synced_at > now() - interval '6 hours'
+GROUP BY 1, 2 ORDER BY 1, 2;
+
+-- 6. The last five jobs of the (at most five) accounts longest without a
+--    successful check, over 6 hours: numbered, not named. An error's text is
+--    shown only where it is the reaper's own; others may name an account.
+WITH u AS (
+    SELECT s.*, row_number() OVER (ORDER BY coalesce(s.last_success_at, s.created_at)) AS n
+    FROM tt.account_schedule s LEFT JOIN tt.accounts a ON a.user_id = s.user_id
+    WHERE s.enabled AND coalesce(a.status, 'active') = 'active'
+      AND coalesce(s.last_success_at, s.created_at) < now() - interval '6 hours'
+    ORDER BY n LIMIT 5)
+SELECT u.n AS account, u.admitted_at IS NOT NULL AS admitted,
+       round(extract(epoch FROM now() - u.last_success_at) / 3600, 1) AS success_hours_ago, u.consecutive_failures AS failures,
+       round(extract(epoch FROM u.next_run_at - now()) / 3600, 1) AS next_in_hours,
+       j.kind, j.lane, j.mode, j.params->>'walk' AS walk, j.status,
+       round(extract(epoch FROM now() - j.created_at) / 3600, 1) AS started_hours_ago,
+       round(extract(epoch FROM j.finished_at - j.created_at) / 3600, 1) AS ran_hours,
+       CASE WHEN j.error IS NULL THEN '' WHEN j.error->>'message' IN ('stalled with pending tasks', 'job state lost')
+           THEN j.error->>'message' ELSE 'other' END AS error,
+       j.error->>'pending_tasks' AS pending_tasks, j.counters
+FROM u LEFT JOIN LATERAL (SELECT * FROM tt.jobs o WHERE o.account_ref = u.account_ref ORDER BY o.created_at DESC LIMIT 5) j ON true
+ORDER BY u.n, j.created_at DESC;
