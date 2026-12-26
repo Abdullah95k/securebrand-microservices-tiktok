@@ -11,15 +11,18 @@ topics:
   # than a day belongs to a job the reaper has closed (it closes a stalled
   # job past scheduler.reaper_max_age, 24h, and cancels it), and would be
   # cancelled on arrival: keeping it longer only costs disk (fbs 8216c82).
+  # The backfill lane (p2) keeps its tasks for 7 days: its jobs live up to
+  # scheduler.reaper_max_age_backfill (144h), waiting behind others or while
+  # the budget pauses them, and a task Kafka drops is comments never read.
   - {name: tks.task.account.p0, partitions: 24, retention: 24h}
   - {name: tks.task.account.p1, partitions: 24, retention: 24h}
-  - {name: tks.task.account.p2, partitions: 24, retention: 24h}
+  - {name: tks.task.account.p2, partitions: 24, retention: 168h}
   - {name: tks.task.post.p0,    partitions: 48, retention: 24h}
   - {name: tks.task.post.p1,    partitions: 48, retention: 24h}
-  - {name: tks.task.post.p2,    partitions: 48, retention: 24h}
+  - {name: tks.task.post.p2,    partitions: 48, retention: 168h}
   - {name: tks.task.thread.p0,  partitions: 48, retention: 24h}
   - {name: tks.task.thread.p1,  partitions: 48, retention: 24h}
-  - {name: tks.task.thread.p2,  partitions: 48, retention: 24h}
+  - {name: tks.task.thread.p2,  partitions: 48, retention: 168h}
   - {name: tks.task.media,      partitions: 24, retention: 72h}
   # A retry waits its delay in the relay, which forwards it within minutes:
   # a short retention bounds the disk a burst of retries takes.

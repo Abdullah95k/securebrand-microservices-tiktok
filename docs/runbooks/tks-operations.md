@@ -25,7 +25,7 @@ The canary keeps its own identities and saves none.
 
 The reaper (in `tks-scheduler`) closes a job that stopped making progress: `partial` when its tasks look lost, `failed` when its accounting is gone, and past `scheduler.reaper_max_age` (24 h) even if tasks still wait in its lane. It then **cancels** the job, so its tasks still waiting (on the retry topics, or behind a backlog) stop when they come back instead of cycling for a job that is over; the account's next check starts its own.
 
-The crawl task topics (`tks.task.account.*`, `tks.task.post.*`, `tks.task.thread.*`) therefore keep their tasks for a day, as long as a job can live; **raise `scheduler.reaper_max_age` and their retention together**. The retry topics keep 6 hours (the 1-hour one 12 hours): a retry relay (the crawler's `retry` stage) down for longer loses the retries it had not forwarded, and their jobs end `partial`. Apply a retention change with `tksctl kafka apply`.
+The crawl task topics (`tks.task.account.*`, `tks.task.post.*`, `tks.task.thread.*`) therefore keep their tasks as long as a job can live: a day, and 7 days in the backfill lane (`p2`), whose jobs may live for `scheduler.reaper_max_age_backfill` (144 h). Kafka deletes an older task unread, and its comments are never collected, so **raise the reaper's ages and the retention together** (a test compares them). The retry topics keep 6 hours (the 1-hour one 12 hours): a retry relay (the crawler's `retry` stage) down for longer loses the retries it had not forwarded, and their jobs end `partial`. Apply a retention change with `tksctl kafka apply`.
 
 ## Replaying dead letters
 
