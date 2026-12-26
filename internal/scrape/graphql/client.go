@@ -34,9 +34,12 @@ type Request struct {
 	// beside PageID's (page:<id>:<bucket>), so a few calls of one kind are
 	// not queued behind many of another on the same page.
 	PageBucket string
-	Fast       bool // p0 per-page rate
-	Referer    string
-	Lane       string // p0 | p1 | p2, for the traffic budget
+	// PageRPS, when positive, is the call's per-page rate in place of the
+	// client's.
+	PageRPS int
+	Fast    bool // p0 per-page rate
+	Referer string
+	Lane    string // p0 | p1 | p2, for the traffic budget
 }
 
 // Response is the decoded result.
@@ -343,8 +346,11 @@ func (c *Client) pace(ctx context.Context, id *session.Identity, req Request) er
 	}
 	if req.PageID != 0 {
 		rps := c.PageRPS
+		if req.PageRPS > 0 {
+			rps = req.PageRPS
+		}
 		if req.Fast && c.PageRPSFast > 0 {
-			rps = c.PageRPSFast
+			rps = max(rps, c.PageRPSFast)
 		}
 		if err := c.Limiter.Wait(ctx, pageKey(req), rps); err != nil {
 			return err

@@ -52,6 +52,9 @@ spec:
             - name: TKS_TMP_LIMIT_MB
               value: {{ . | quote }}
             {{- end }}
+            {{- range $k, $v := $c.env }}
+            - {name: {{ $k }}, value: {{ $v | quote }}}
+            {{- end }}
             {{- if $c.podIP }}
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}

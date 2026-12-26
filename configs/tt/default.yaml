@@ -29,6 +29,7 @@ tt:
   # apart from its backfill's and walks'.
   account_rps: 1
   account_rps_p0: 2
+  account_rps_replies: 0      # reply calls; 0: account_rps
   global_rps: 50
   # Page sizes: the creator list answers at most 15 posts a page whatever
   # count asks (C2); comments 20 and replies 3 a page, as the web app asks.

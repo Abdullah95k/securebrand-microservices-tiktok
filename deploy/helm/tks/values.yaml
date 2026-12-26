@@ -285,7 +285,8 @@ components:
         - {group: tks-tt-crawler-post-p0, topic: tks.task.post.p0, threshold: 50}
         - {group: tks-tt-crawler-post-p1, topic: tks.task.post.p1, threshold: 500}
         - {group: tks-tt-crawler-post-p2, topic: tks.task.post.p2, threshold: 1000}
-  # Replies: signed as comments are.
+  # Replies: signed as comments are. env gives a component settings of its
+  # own over the shared config (TKS_<SECTION>__<KEY>).
   crawler-thread:
     enabled: true
     command: ["/usr/local/bin/tks-crawler", "--stages", "thread"]

@@ -117,8 +117,15 @@ func Needs(a config.Admission, n int64) Capacity {
 	}
 }
 
+// Admission goes in steps: every admitEvery the hour's share of it, at least
+// admitStep accounts.
+const (
+	admitEvery = 5 * time.Minute
+	admitStep  = 5
+)
+
 // Admit lets the queue's next accounts start: as many as the hour's rate
-// leaves after those admitted in the last hour (all of them when
+// leaves after those admitted in the last hour, in steps (all of them when
 // unlimited, up to batch a call), the owner's first, then by priority and
 // age. Accounts admitted at registration (their list was read already, so
 // they need no backfill) do not count: only paced ones do. Their first check is due at once. It returns how many it admitted.
@@ -126,12 +133,16 @@ func Admit(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, st *rateli
 	perHour, unlimited := Rate(cfg, st, now)
 	slots := int64(batch)
 	if !unlimited {
-		var last int64
-		if err := db.QueryRow(ctx, `SELECT count(*) FROM account_schedule WHERE paced AND admitted_at > $1::timestamptz - interval '1 hour'
-			AND admitted_at <= $1`, now).Scan(&last); err != nil {
+		var last, recent int64
+		if err := db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE admitted_at > $1::timestamptz - $2::interval)
+			FROM account_schedule WHERE paced AND admitted_at > $1::timestamptz - interval '1 hour'
+			AND admitted_at <= $1`, now, admitEvery.String()).Scan(&last, &recent); err != nil {
 			return 0, err
 		}
-		slots = min(slots, int64(perHour)-last)
+		// Spread over the hour: all of it at once came back as a wave of
+		// first reads every hour, with the comment stage idle in between.
+		step := int64(max(perHour*int(admitEvery/time.Minute)/60, admitStep))
+		slots = min(slots, int64(perHour)-last, step-recent)
 	}
 	if slots <= 0 {
 		return 0, nil

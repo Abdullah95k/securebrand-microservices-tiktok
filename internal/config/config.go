@@ -290,13 +290,16 @@ type TT struct {
 	// reply calls each apart, and its checks' apart from its backfill's and
 	// walks'; AccountRPSP0 for
 	// on-demand jobs. GlobalRPS is the fleet's ceiling and AIMD's start.
-	AccountRPS       int    `koanf:"account_rps"`
-	AccountRPSP0     int    `koanf:"account_rps_p0"`
-	GlobalRPS        int    `koanf:"global_rps"`
-	ListPageSize     int    `koanf:"list_page_size"`
-	CommentsPageSize int    `koanf:"comments_page_size"`
-	RepliesPageSize  int    `koanf:"replies_page_size"`
-	CaptureRaw       string `koanf:"capture_raw"`
+	AccountRPS   int `koanf:"account_rps"`
+	AccountRPSP0 int `koanf:"account_rps_p0"`
+	// AccountRPSReplies is the pace of an account's reply calls; 0:
+	// AccountRPS.
+	AccountRPSReplies int    `koanf:"account_rps_replies"`
+	GlobalRPS         int    `koanf:"global_rps"`
+	ListPageSize      int    `koanf:"list_page_size"`
+	CommentsPageSize  int    `koanf:"comments_page_size"`
+	RepliesPageSize   int    `koanf:"replies_page_size"`
+	CaptureRaw        string `koanf:"capture_raw"`
 	// CaptureRawSample is the share of good answers kept for good with
 	// capture_raw all or sample (0.01: the 1 % sample).
 	CaptureRawSample float64 `koanf:"capture_raw_sample"`
@@ -1401,6 +1404,9 @@ func (t TT) validate() []error {
 	// would be an import cycle).
 	if _, err := detect.DefaultRules().Apply(detect.Overrides(t.Detect)); err != nil {
 		errs = append(errs, fmt.Errorf("tt.detect: %w", err))
+	}
+	if t.AccountRPSReplies < 0 {
+		errs = append(errs, errors.New("tt.account_rps_replies must be >= 0"))
 	}
 	if t.RequestTimeout <= 0 || t.IdentityRPS <= 0 || t.GlobalRPS <= 0 {
 		errs = append(errs, errors.New("tt.request_timeout, tt.identity_rps and tt.global_rps must be > 0"))
