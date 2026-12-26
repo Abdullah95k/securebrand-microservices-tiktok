@@ -24,8 +24,9 @@ tt:
   identity_max_requests_min: 400
   identity_max_requests_max: 800
   # Per account, fleet wide (Redis GCRA), and the fleet's ceiling (AIMD's
-  # starting point). After Phase 0. An account's comment calls, its reply
-  # calls and its checks' list calls each have this pace of their own.
+  # starting point). After Phase 0. An account's comment calls and its
+  # reply calls each have this pace of their own, and its checks have theirs
+  # apart from its backfill's and walks'.
   account_rps: 1
   account_rps_p0: 2
   global_rps: 50

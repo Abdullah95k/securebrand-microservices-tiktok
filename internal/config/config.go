@@ -286,8 +286,9 @@ type TT struct {
 	// it is replaced.
 	IdentityMaxRequestsMin int `koanf:"identity_max_requests_min"`
 	IdentityMaxRequestsMax int `koanf:"identity_max_requests_max"`
-	// AccountRPS caps one account's requests fleet wide, its comment calls,
-	// reply calls and checks' list calls each apart; AccountRPSP0 for
+	// AccountRPS caps one account's requests fleet wide, its comment and
+	// reply calls each apart, and its checks' apart from its backfill's and
+	// walks'; AccountRPSP0 for
 	// on-demand jobs. GlobalRPS is the fleet's ceiling and AIMD's start.
 	AccountRPS       int    `koanf:"account_rps"`
 	AccountRPSP0     int    `koanf:"account_rps_p0"`
