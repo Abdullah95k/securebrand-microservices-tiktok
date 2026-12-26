@@ -137,6 +137,28 @@ func TestBackfillStopsAtAgeWindow(t *testing.T) {
 	}
 }
 
+// A quiet account: weeks between posts, and TikTok answers a window without
+// one with the post before it once more. The backfill steps over each gap
+// and ends, instead of asking for the same page for ever (2026-12-25).
+func TestBackfillStepsOverGaps(t *testing.T) {
+	h := newHarness(t, tttest.Options{Spec: fakett.Spec{Seed: 3, Accounts: 1, PostsPerAccount: 12, PostSpacing: 30 * 24 * time.Hour},
+		Faults: fakett.Faults{ListWindow: 7 * 24 * time.Hour, ListRepeatsLast: true}})
+	acc := h.env.World.Accounts()[0]
+	st := h.check("gaps", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
+	if st.Counters["lists_age"]+st.Counters["lists_first_post"] != 1 {
+		t.Fatalf("counters %v", st.Counters)
+	}
+	got := posts(h, "gaps")
+	for _, p := range inWindow(h.env.World, acc, 365) {
+		if _, ok := got[p.ID]; !ok {
+			t.Errorf("post of %v missing", p.Created)
+		}
+	}
+	if n := len(h.env.Requests("/api/creator/item_list/")); n > 120 {
+		t.Errorf("%d list calls for a year of 12 posts", n)
+	}
+}
+
 // An incremental check reads back to the newest stored post: new posts are
 // published with their counts, the list stops at the watermark after a
 // page, and post tasks go to the new posts and to the posts whose comment

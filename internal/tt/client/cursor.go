@@ -22,7 +22,8 @@ const lookbackStep = 7 * 24 * time.Hour
 // the next page starts at the page's oldest createTime. The cursor keeps
 // the rest of that second, so a post sharing it is not skipped; the oldest
 // post then comes back first on the next page, and callers drop it by id.
-// An empty page steps back a week. more is false once hasMorePrevious is
+// A page with nothing older than prev, empty or not, steps back a week:
+// next is always below prev, so every walk ends. more is false once hasMorePrevious is
 // false or the cursor is older than TikTok.
 func NextCreatorCursor(page gjson.Result, prev int64) (next int64, more bool) {
 	oldest := int64(0)
@@ -36,10 +37,17 @@ func NextCreatorCursor(page gjson.Result, prev int64) (next int64, more bool) {
 		next = prev - lookbackStep.Milliseconds()
 	case oldest*1000+999 < prev:
 		next = oldest*1000 + 999
-	default:
+	case oldest*1000-1 < prev:
 		// Every post on the page shares one second with the cursor: leave
 		// that second behind.
 		next = oldest*1000 - 1
+	default:
+		// Nothing older than the cursor: after a gap TikTok serves the post
+		// before it again. As with an empty page, step over the gap; the
+		// cursor must move back on every page, or the walk never ends
+		// (2026-12-25: one account's backfill asked for the same page for
+		// 14 hours).
+		next = prev - lookbackStep.Milliseconds()
 	}
 	more = page.Get("hasMorePrevious").Bool() && next > TikTokEpoch.UnixMilli()
 	return next, more
