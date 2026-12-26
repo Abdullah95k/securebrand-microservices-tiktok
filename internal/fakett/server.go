@@ -42,6 +42,12 @@ type Faults struct {
 	// NoGuestComments answers the comment calls with an empty list, as
 	// some public sources report for guests (T12).
 	NoGuestComments bool
+	// CommentsEndOnce ends each comment list once before its second page:
+	// an empty page that says there is no more, below the total.
+	CommentsEndOnce bool
+	// CommentsHidden is how many comments each post's total counts that no
+	// page shows (T15).
+	CommentsHidden int64
 	// MediaNeedsCookie refuses media without the page's tt_chain_token
 	// cookie (T18).
 	MediaNeedsCookie bool
@@ -111,6 +117,9 @@ type Server struct {
 	VideoDownloads, MediaRefused atomic.Int64
 	// SubtitleDownloads counts subtitle files served.
 	SubtitleDownloads atomic.Int64
+	// endedOnce holds the posts whose comment list ended early
+	// (Faults.CommentsEndOnce).
+	endedOnce sync.Map
 }
 
 // issuedChain reports whether a page load issued this tt_chain_token.
@@ -613,6 +622,16 @@ func (s *Server) commentPage(w http.ResponseWriter, q url.Values, list []*Commen
 	}
 	count := atoi(q.Get("count"), 20)
 	off := atoi(q.Get("cursor"), 0)
+	if parent == "0" {
+		f := s.faults()
+		total += f.CommentsHidden
+		if f.CommentsEndOnce && off > 0 && off < len(list) {
+			if _, done := s.endedOnce.LoadOrStore(item, true); !done {
+				writeJSON(w, map[string]any{"status_code": 0, "comments": nil, "has_more": 0, "cursor": off, "total": total})
+				return
+			}
+		}
+	}
 	end := min(off+count, len(list))
 	var out []any
 	for _, c := range list[min(off, end):end] {

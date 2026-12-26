@@ -49,6 +49,8 @@ type CommentsResult struct {
 	Cursor     int64
 	StatusCode int64
 	Dropped    Dropped
+	// Listed is how many entries the page's list held, dropped ones too.
+	Listed int64
 }
 
 // Comments parses a page of /api/comment/list/ or /api/comment/list/reply/.
@@ -97,6 +99,7 @@ func Comments(body []byte, cc CommentContext, o Options) (CommentsResult, Report
 		return b.Comment.CommentId, true
 	}
 	for _, c := range doc.Get("comments").Array() {
+		res.Listed++
 		id, ok := add(c, cc.ParentCommentID)
 		if !ok || cc.Replies {
 			continue
