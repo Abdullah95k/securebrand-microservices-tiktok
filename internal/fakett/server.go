@@ -50,6 +50,9 @@ type Faults struct {
 	// account quiet for longer answers an empty page, and after a gap a
 	// page holds only the post at the cursor's second.
 	ListWindow time.Duration
+	// ListRepeatsLast answers a window without a post (ListWindow) with the
+	// post before it once more instead of an empty page.
+	ListRepeatsLast bool
 	// ListErrorEvery answers every Nth creator-list call with statusCode
 	// 10102, the occasional error of the C3 full pass.
 	ListErrorEvery int
@@ -521,10 +524,12 @@ func (s *Server) creatorList(w http.ResponseWriter, r *http.Request, dev *device
 	}
 	var page []*Post
 	skipped, older := 0, 0
+	var last *Post
 	for _, p := range acc.Posts {
 		ms := p.Created.Unix() * 1000
 		if ms >= cursor {
 			skipped++
+			last = p
 			continue
 		}
 		older++
@@ -536,6 +541,10 @@ func (s *Server) creatorList(w http.ResponseWriter, r *http.Request, dev *device
 		}
 		page = append(page, p)
 	}
+	repeats := len(page) == 0 && last != nil && s.faults().ListRepeatsLast
+	if repeats {
+		page = append(page, last)
+	}
 	if s.faults().ListWallAfter > 0 && skipped >= s.faults().ListWallAfter {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -544,7 +553,7 @@ func (s *Server) creatorList(w http.ResponseWriter, r *http.Request, dev *device
 	if len(page) > 0 {
 		next = page[len(page)-1].Created.Unix() * 1000
 	}
-	more := older > len(page)
+	more := older > len(page) || repeats && older > 0
 	s.issue(dev, strconv.FormatInt(next, 10))
 	// Like TikTok's (the C2 run): no cursor and no hasMore in the answer;
 	// the next cursor is the last post's createTime in ms, and
