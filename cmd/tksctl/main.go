@@ -41,6 +41,7 @@ commands:
   accounts import --report BATCH --client NAME [--problems]
   discovery keywords seed | discovery keywords import --file F | discovery keywords list [--language L] [--group G]
   dlq replay [--topic tks.task.dlq|tks.persist.dlq] [--reason R] [--max N] [--idle D]
+  comments recheck [--min-comments 100] [--below 0.8] [--per-account 4] [--max 40] [--apply]   (counts only without --apply)
   report [--from "YYYY-MM-DD HH:MM"] [--to ...] [--hours 24] [--prometheus URL] [--check] [--json]   (Iraq time)
   stop --reason R | start
   content export [--since 2026-11-07T00:00:00Z|24h] [--batch N] [--idle D]
@@ -113,6 +114,8 @@ func main() {
 		out, err = discoveryKeywords(ctx, cfg, rest[0], rest[1:])
 	case "dlq replay":
 		out, err = dlqReplay(ctx, cfg, rest)
+	case "comments recheck":
+		out, err = commentsRecheck(ctx, cfg, rest)
 	case "report ":
 		out, err = runReport(ctx, cfg, rest)
 	case "stop ":
