@@ -3,7 +3,6 @@ package stage
 import (
 	"context"
 	"errors"
-	"google.golang.org/protobuf/proto"
 	"net/url"
 	"slices"
 	"strings"
@@ -11,12 +10,16 @@ import (
 	"testing"
 	"time"
 
+	dto "github.com/prometheus/client_model/go"
+	"google.golang.org/protobuf/proto"
+
 	commonv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/common/v1"
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/fakett"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/session"
 	ttclient "github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/client"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
@@ -580,4 +583,70 @@ func TestCommenterAvatars(t *testing.T) {
 	if n := queue(); n != 1 {
 		t.Errorf("a changed picture: %d queued", n)
 	}
+}
+
+// A comment list that says it is over well below TikTok's total is asked
+// once more where it stopped: an early end is read on, a true one (TikTok
+// counts comments it doesn't show, T15) is taken the second time.
+func TestCommentsShortEndAskedAgain(t *testing.T) {
+	const job = "comments-short"
+	for _, c := range []struct {
+		name    string
+		early   bool
+		hidden  int64
+		outcome string
+	}{{"early end", true, 0, "more"}, {"hidden comments", false, 30, "same"}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := signedComments
+			f.CommentsEndOnce, f.CommentsHidden = c.early, c.hidden
+			h := commentHarness(t, tttest.Options{Faults: f}, &testSigner{})
+			acc := h.env.World.Accounts()[0]
+			before := rechecks(t, c.outcome)
+			st := h.check(job, commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
+			if st.Counters["tasks_failed"] != 0 {
+				t.Fatalf("counters %v", st.Counters)
+			}
+			got := comments(h, job)
+			long, calls := 0, map[string]int{}
+			for _, p := range acc.Posts {
+				if len(p.Comments) > 10 {
+					long++
+				}
+				n := int64(0)
+				for _, g := range got {
+					if g.PostId == p.ID {
+						n++
+					}
+				}
+				// An end within the slack is taken as it is.
+				if missing := p.CommentCount() - n; missing > shortMin && float64(missing) > shortBy*float64(p.CommentCount()) {
+					t.Errorf("post %d: %d of %d comments published", p.ID, n, p.CommentCount())
+				}
+			}
+			for _, r := range h.env.Requests("/api/comment/list/") {
+				u, _ := url.Parse(r.URL)
+				calls[u.Query().Get("aweme_id")+" "+u.Query().Get("cursor")]++
+			}
+			if long == 0 {
+				t.Fatal("no post with more than a page of comments")
+			}
+			for k, n := range calls {
+				if n > 2 {
+					t.Errorf("post and offset %s asked %d times", k, n)
+				}
+			}
+			if n := rechecks(t, c.outcome) - before; n == 0 {
+				t.Errorf("no list counted as asked again with %q", c.outcome)
+			}
+		})
+	}
+}
+
+func rechecks(t *testing.T, outcome string) float64 {
+	t.Helper()
+	var m dto.Metric
+	if err := metrics.CommentEndRechecks.WithLabelValues(outcome).Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetCounter().GetValue()
 }

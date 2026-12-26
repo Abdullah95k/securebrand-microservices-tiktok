@@ -58,17 +58,20 @@ SELECT date_trunc('hour', first_seen_at) AS hour, count(*) AS comments
 FROM tt.comments WHERE first_seen_at > now() - interval '12 hours' GROUP BY 1 ORDER BY 1;
 
 -- 5. Posts whose comments were read to TikTok's end in the last 6 hours, by
---    the count TikTok gives: how many have all but a tenth of it stored
---    (roughly those a deletion check accepts), fewer, more, or none.
+--    the count TikTok gives: how many have nine tenths of it stored, and
+--    none. The comments are counted themselves (posts.comments_collected may
+--    be hours old), deleted ones too; replies_expected is what TikTok says
+--    the stored top-level comments have.
 SELECT CASE WHEN p.comment_count < 10 THEN '1: under 10' WHEN p.comment_count < 100 THEN '2: 10 to 99' ELSE '3: 100 and more' END AS size,
        CASE WHEN p.created_at > now() - interval '30 days' THEN 'under 30 days' ELSE 'older' END AS age,
-       count(*) AS posts,
-       count(*) FILTER (WHERE x.stored BETWEEN 0.9 * p.comment_count AND 1.1 * p.comment_count) AS within_a_tenth,
-       count(*) FILTER (WHERE x.stored > 0 AND x.stored < 0.9 * p.comment_count) AS fewer,
-       count(*) FILTER (WHERE x.stored > 1.1 * p.comment_count) AS more, count(*) FILTER (WHERE x.stored = 0) AS none_stored,
-       sum(p.comment_count) AS comments_reported, sum(x.stored) AS comments_stored
+       count(*) AS posts, count(*) FILTER (WHERE x.top + x.replies >= 0.9 * p.comment_count) AS nine_tenths,
+       count(*) FILTER (WHERE x.top + x.replies = 0) AS none_stored, sum(p.comment_count) AS comments_reported,
+       sum(x.top + x.replies) AS stored, sum(x.top) AS top_level, sum(x.replies) AS replies, sum(x.expected) AS replies_expected,
+       round(100.0 * sum(x.top + x.replies) / sum(p.comment_count)) AS percent
 FROM tt.posts p JOIN tt.account_schedule s ON s.user_id = p.user_id
-CROSS JOIN LATERAL (SELECT coalesce(p.comments_collected, 0) + coalesce(p.replies_collected, 0) AS stored) x
+CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE c.depth = 0) AS top, count(*) FILTER (WHERE c.depth > 0) AS replies,
+           coalesce(sum(c.reply_count) FILTER (WHERE c.depth = 0), 0) AS expected
+    FROM tt.comments c WHERE c.post_created_at = p.created_at AND c.post_id = p.post_id) x
 WHERE s.enabled AND p.comments_state = 'complete' AND p.comment_count > 0 AND p.comments_synced_at > now() - interval '6 hours'
 GROUP BY 1, 2 ORDER BY 1, 2;
 

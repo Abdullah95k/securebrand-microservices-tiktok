@@ -120,8 +120,16 @@ var (
 	// and sent once more, on another page.
 	SignRetries = counterVec("sign_retries_total", "Signed calls refused and sent once more, signed on another page.").WithLabelValues()
 	// tks's comment reads (internal/tt/stage; ADR 0007 §5).
-	CommentReads      = counterVec("comment_reads_total", "tks comment reads by kind (post, thread) and how they ended (complete, partial, truncated).", "kind", "state")
-	TimelineTruncated = counterVec("timeline_truncated_total", "Timelines that hit a login wall before the end of the window.", "reason")
+	CommentReads = counterVec("comment_reads_total", "tks comment reads by kind (post, thread) and how they ended (complete, partial, truncated).", "kind", "state")
+	// How whole a post's comment list was at the end TikTok gave, by the
+	// size of its total. reached: the share of the total the read accounts
+	// for; end: TikTok said so (flag), an empty page, or no way on (stuck).
+	// Positions advanced well above listed: pages skip comments; listed well
+	// above unique: they repeat them.
+	CommentListReads     = counterVec("comment_list_reads_total", "Comment lists read to the end TikTok gave, by size of the total (under_100, 100_up), end (flag, empty, stuck) and share of the total reached.", "size", "end", "reached")
+	CommentListPositions = counterVec("comment_list_positions_total", "Over comment lists read to their end: positions advanced, comments listed, different ones, and the total TikTok gives.", "size", "kind")
+	CommentEndRechecks   = counterVec("comment_end_rechecks_total", "Comment lists that ended well short of the total and were asked once more, by what came (more, same).", "outcome")
+	TimelineTruncated    = counterVec("timeline_truncated_total", "Timelines that hit a login wall before the end of the window.", "reason")
 
 	// Media.
 	MediaDiscoveryToStored = histVec("media_discovery_to_stored_seconds", "Time from media discovery to object stored.", prometheus.ExponentialBuckets(1, 2, 14), "kind")
