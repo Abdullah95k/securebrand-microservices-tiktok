@@ -388,3 +388,30 @@ func TestRemoveStopsDiscovered(t *testing.T) {
 		t.Errorf("discovery could add it back: %v %v", blocked, err)
 	}
 }
+
+// An hour's admission is spread over it, not let in at once.
+func TestAdmitInSteps(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.cfg.TT.Admission.PerHour = 120
+	for i := range 150 {
+		if _, err := Register(ctx, f.db, Registration{ClientID: f.a, Ref: fmt.Sprintf("u:step%d", i), How: HowAPI, Origin: OriginOwner,
+			Priority: PriorityOwner, DefaultInterval: time.Hour, Enabled: true, Now: f.now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	total := int64(0)
+	for m := range 60 {
+		n, err := Admit(ctx, f.db, f.cfg, nil, f.now.Add(time.Duration(m)*time.Minute), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 10 {
+			t.Errorf("minute %d: %d admitted at once", m, n)
+		}
+		total += n
+	}
+	if total != 120 {
+		t.Errorf("%d admitted in the hour, want 120", total)
+	}
+}

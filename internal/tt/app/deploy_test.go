@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/abdullah95k/securebrand-microservices-tiktok/configs"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/persist"
 )
 
@@ -259,5 +260,41 @@ func TestChartProduction(t *testing.T) {
 		if !strings.HasPrefix(tp.Name, "tks.task.") && !strings.HasPrefix(tp.Name, "tks.persist.") && !strings.HasPrefix(tp.Name, "tt.") {
 			t.Errorf("topic %s is outside the platform's tks.* and tt.* topics", tp.Name)
 		}
+	}
+}
+
+// A component's env in production's values reaches the settings it names:
+// the reply pods have more slots than the shared config gives.
+func TestReplyPodsSlots(t *testing.T) {
+	b, err := os.ReadFile("../../../deploy/helm/tks/values-production.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Components map[string]struct {
+			Env map[string]string `yaml:"env"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	base, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := v.Components["crawler-thread"].Env
+	if len(env) == 0 {
+		t.Fatal("crawler-thread has no env")
+	}
+	for k, val := range env {
+		t.Setenv(k, val)
+	}
+	c, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Crawler.MaxInflightPerPartition <= base.Crawler.MaxInflightPerPartition || c.Crawler.Lanes["p2"] <= base.Crawler.Lanes["p2"] ||
+		c.Crawler.Lanes["p2"] >= c.Crawler.Slots || c.Crawler.Lanes["p1"] != base.Crawler.Lanes["p1"] {
+		t.Errorf("reply pods: %d a partition, lanes %v of %d slots", c.Crawler.MaxInflightPerPartition, c.Crawler.Lanes, c.Crawler.Slots)
 	}
 }

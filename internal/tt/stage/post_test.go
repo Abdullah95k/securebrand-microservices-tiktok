@@ -695,12 +695,14 @@ func TestMarkedPostReadAgainByWalk(t *testing.T) {
 type paces struct {
 	mu   sync.Mutex
 	keys map[string]int
+	rps  map[string]int
 }
 
-func (p *paces) Wait(_ context.Context, key string, _ int) error {
+func (p *paces) Wait(_ context.Context, key string, rps int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.keys[key]++
+	p.rps[key] = rps
 	return nil
 }
 
@@ -708,8 +710,9 @@ func (p *paces) Wait(_ context.Context, key string, _ int) error {
 // busy post's threads can't hold up the comments of the others.
 func TestRepliesOwnPace(t *testing.T) {
 	h := commentHarness(t, tttest.Options{Faults: signedComments}, &testSigner{})
-	p := &paces{keys: map[string]int{}}
-	h.d.Client.Limiter = p
+	p := &paces{keys: map[string]int{}, rps: map[string]int{}}
+	h.d.Client.Limiter, h.d.Client.PageRPS = p, 2
+	h.d.Cfg.TT.AccountRPSReplies = 4
 	acc := h.env.World.Accounts()[0]
 	h.check("paces", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
 	key := "page:" + strconv.FormatInt(acc.UID, 10)
@@ -719,6 +722,9 @@ func TestRepliesOwnPace(t *testing.T) {
 	}
 	if p.keys[key+":replies:p2"] != replies || p.keys[key] < len(h.env.Requests("/api/comment/list/")) {
 		t.Errorf("paces %v for %d reply calls", p.keys, replies)
+	}
+	if p.rps[key+":replies:p2"] != 4 || p.rps[key] != 2 {
+		t.Errorf("rates %v, want 4 for replies and 2 for comments", p.rps)
 	}
 	// The account's checks don't wait behind its backfill either.
 	for _, l := range []tkstaskv1.Lane{tkstaskv1.Lane_LANE_P0, tkstaskv1.Lane_LANE_P1} {

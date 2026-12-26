@@ -571,7 +571,7 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		cursor := offset(st.Cursor)
 		resp, err := d.Client.Do(ctx, id, graphql.Request{Query: repliesQuery,
 			Vars:   map[string]any{"item_id": sc.PostId, "comment_id": sc.CommentId, "count": d.Cfg.TT.RepliesPageSize, "cursor": cursor},
-			PageID: sc.UserId, PageBucket: replyBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
+			PageID: sc.UserId, PageBucket: replyBucket(t.Lane), PageRPS: d.Cfg.TT.AccountRPSReplies, Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
 		c["requests"]++
 		if err != nil {
 			return requestFailed(t, st.Cursor, err, c)

@@ -73,6 +73,11 @@ config:
     score:
       enabled: true
   tt:
+    # Two calls a second an account (2026-12-26, before 1): calls doubled
+    # with no block or captcha. Replies go out unsigned here and were not
+    # refused once, so they get four; comments stay at two for the signer.
+    account_rps: 2
+    account_rps_replies: 4
     # Lever 1 (D-054, the master's test 2026-11-11, report 4 against report
     # 3): 50 comments and 20 replies a page instead of the web app's 20 and
     # 3. Over 3 h, requests fell from 20,418 to 8,981 (replies 13,093 to
@@ -319,6 +324,11 @@ components:
   crawler-thread:
     postgresRole: crawler
     autoscale: {max: 3}
+    # Replies are the slowest part of a first read (2026-12-26: 40 accounts'
+    # comments took 15 minutes, their replies hours, with all 3 x 64 slots
+    # taken). Twice the slots, here only: more comment calls at once would
+    # wear the signer's pages out in bursts.
+    env: {TKS_CRAWLER__MAX_INFLIGHT_PER_PARTITION: "128", TKS_CRAWLER__LANES__P2: "128"}
   crawler-retry:
     postgresRole: crawler
   persister:
