@@ -1,6 +1,7 @@
 package stage
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -142,6 +143,7 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		}
 		c["threads_spawned"] += int64(len(threads))
 		st.Pages++
+		tally := d.listTally(ctx, t, res, cursor)
 		capped := t.Limits.GetMaxCommentsPerPost() > 0 && st.ItemsSeen >= t.Limits.GetMaxCommentsPerPost()
 		switch {
 		case !res.HasMore:
@@ -154,8 +156,22 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		default:
 			st.Cursor = strconv.FormatInt(res.Cursor, 10)
 		}
+		again := exhausted && !capped && endsShort(tally) && d.Ckpt.AskedAgain(ctx, t.LineageId, tally.Listed) == nil
+		if again {
+			st.Cursor = strconv.FormatInt(max(res.Cursor, cursor+res.Listed), 10)
+		}
 		if err := d.saveCkpt(ctx, t, st, c); err != nil {
 			slog.Warn("post: checkpoint save failed", "err", err)
+		}
+		if again {
+			// The end may be this answer's, not the list's: ask once more
+			// where it stopped, with the next free identity.
+			o := retry(t, st.Cursor, "30s", "comment list ended short of its total", c)
+			o.Waiting = true
+			return o
+		}
+		if finished {
+			d.listEnd(ctx, t, tally, res, stuck, capped)
 		}
 	}
 	c["comment_pages"] += int64(st.Pages)
@@ -193,6 +209,84 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	}
 	_ = d.Ckpt.ReleasePostRead(ctx, sc.PostId, t.JobId)
 	return done(c)
+}
+
+// shortBy is how far below TikTok's total a list's end may be before it is
+// asked for again: more than this share and more than shortMin comments.
+// TikTok also counts comments it does not show (T15), so most lists end a
+// little short.
+const (
+	shortBy  = 0.1
+	shortMin = 5
+)
+
+// listTally adds a page of the comment list to the read's tally. Its loss
+// only costs the measurement and the second look at a short end.
+func (d *Deps) listTally(ctx context.Context, t *tkstaskv1.Task, res parse.CommentsResult, cursor int64) checkpoint.ListTally {
+	page := checkpoint.ListTally{Advanced: max(res.Cursor-cursor, 0), Listed: res.Listed,
+		// An answer without a total: the count the read was planned on.
+		Total: cmp.Or(res.Total, t.GetPost().GetCommentCountSeen())}
+	if !res.HasMore {
+		page.Advanced = res.Listed // the last page's offset says nothing
+	}
+	for _, th := range res.Threads {
+		page.Replies += th.ReplyCount
+	}
+	var ids []int64
+	for _, cb := range res.Comments {
+		if cb.Comment.Depth == 0 {
+			ids = append(ids, cb.Comment.CommentId)
+		}
+	}
+	tally, err := d.Ckpt.AddList(ctx, t.LineageId, page, ids)
+	if err != nil {
+		slog.Debug("post: comment list tally", "err", err)
+		return checkpoint.ListTally{}
+	}
+	return tally
+}
+
+// endsShort reports whether a list's end is to be asked for once more.
+func endsShort(l checkpoint.ListTally) bool {
+	missing := l.Total - l.Covered()
+	return !l.Asked && missing > shortMin && float64(missing) > shortBy*float64(l.Total)
+}
+
+// listEnd counts how whole a finished list was.
+func (d *Deps) listEnd(ctx context.Context, t *tkstaskv1.Task, l checkpoint.ListTally, last parse.CommentsResult, stuck, capped bool) {
+	defer d.Ckpt.DropList(ctx, t.LineageId)
+	if l.Asked {
+		outcome := "same"
+		if l.Listed > l.AskedAt {
+			outcome = "more"
+		}
+		metrics.CommentEndRechecks.WithLabelValues(outcome).Inc()
+	}
+	if capped || l.Total <= 0 {
+		return
+	}
+	size, end, reached := "under_100", "flag", "90_up"
+	if l.Total >= 100 {
+		size = "100_up"
+	}
+	switch {
+	case stuck:
+		end = "stuck"
+	case last.Listed == 0:
+		end = "empty"
+	}
+	switch share := float64(l.Covered()) / float64(l.Total); {
+	case share < 0.5:
+		reached = "under_50"
+	case share < 0.8:
+		reached = "50_80"
+	case share < 0.9:
+		reached = "80_90"
+	}
+	metrics.CommentListReads.WithLabelValues(size, end, reached).Inc()
+	for kind, n := range map[string]int64{"advanced": l.Advanced, "listed": l.Listed, "unique": l.Unique, "covered": l.Covered(), "total": l.Total} {
+		metrics.CommentListPositions.WithLabelValues(size, kind).Add(float64(n))
+	}
 }
 
 // ensurePage gives an identity without page values (device id and the
