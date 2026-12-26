@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -649,4 +650,42 @@ func rechecks(t *testing.T, outcome string) float64 {
 		t.Fatal(err)
 	}
 	return m.GetCounter().GetValue()
+}
+
+// A post marked incomplete (tksctl comments recheck) is read again by the
+// next metrics walk though its count did not rise; the others are not.
+func TestMarkedPostReadAgainByWalk(t *testing.T) {
+	h := commentHarness(t, tttest.Options{Faults: signedComments}, &testSigner{})
+	ctx := context.Background()
+	acc := h.env.World.Accounts()[0]
+	h.check("marked-first", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
+	windows := h.d.Cfg.TT.Freshness.CommentWindows
+	oldest := windows[len(windows)-1].MaxAge
+	var post int64
+	for _, p := range acc.Posts {
+		if len(p.Comments) > 0 && h.env.World.Now.Sub(p.Created) > oldest {
+			post = p.ID
+			break
+		}
+	}
+	if post == 0 {
+		t.Fatal("no post past the comment windows with comments")
+	}
+	if err := h.d.Ckpt.MarkIncomplete(ctx, post); err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.env.Requests("/api/comment/list/"))
+	h.check("marked-walk", commonv1.CrawlMode_CRAWL_MODE_REFRESH, task.ScopeFromRef("u:"+acc.Username))
+	reqs := h.env.Requests("/api/comment/list/")[before:]
+	if len(reqs) == 0 {
+		t.Fatal("the marked post was not read again")
+	}
+	for _, r := range reqs {
+		if u, _ := url.Parse(r.URL); u.Query().Get("aweme_id") != strconv.FormatInt(post, 10) {
+			t.Errorf("another post read: %s", r.URL)
+		}
+	}
+	if h.d.Ckpt.Incomplete(ctx, post) != "" {
+		t.Error("the mark stayed after a whole read")
+	}
 }
