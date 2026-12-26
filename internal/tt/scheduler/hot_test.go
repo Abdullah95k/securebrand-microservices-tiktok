@@ -267,3 +267,35 @@ func TestWalksOnlyWhenRead(t *testing.T) {
 		t.Error("migration 00030 did not make the year's walk due")
 	}
 }
+
+// A check that succeeds after failures brings the account back to its own
+// interval; one that fails, or succeeds as usual, leaves the next check
+// where the planner put it.
+func TestSuccessEndsBackoff(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	job := uuid.New()
+	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status) VALUES (76, 'SEC76', 'backed', '\x01', 'active')`)
+	e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, user_id, params, status, created_at, dispatched_at)
+		VALUES ($1, 'scheduled', 2, 'incremental', 'u:backed', 76, '{}', 'running', now(), now())`, job)
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, last_job_id)
+		VALUES ('u:backed', 76, 9900, now(), now(), $1)`, job)
+	f := &Finalizer{DB: e.db, Cfg: e.cfg}
+	for _, c := range []struct {
+		name, final string
+		failures    int
+		hours       float64
+	}{{"success after failures", "completed", 3, 2.75}, {"another failure", "failed", 3, 22}, {"usual success", "completed", 0, 22}} {
+		e.exec(t, `UPDATE account_schedule SET consecutive_failures = $1, next_run_at = now() + interval '22 hours'`, c.failures)
+		if err := f.schedule(ctx, job, c.final, dispatch.ModeIncremental, nil, time.Now(), &dispatch.Account{UserID: 76, Status: "active"}, true); err != nil {
+			t.Fatal(err)
+		}
+		var hours float64
+		if err := e.db.QueryRow(ctx, `SELECT extract(epoch FROM next_run_at - now()) / 3600 FROM account_schedule`).Scan(&hours); err != nil {
+			t.Fatal(err)
+		}
+		if hours < c.hours-0.1 || hours > c.hours+0.1 {
+			t.Errorf("%s: next check in %.2f h, want %.2f", c.name, hours, c.hours)
+		}
+	}
+}

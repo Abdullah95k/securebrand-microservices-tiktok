@@ -586,6 +586,9 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 		step = f.Cfg.TT.Freshness.Inactive.Private
 	}
 	window := f.Cfg.Limits.MaxAgeCapDays
+	// The check that succeeds after failures was started with their stretched
+	// interval (up to 8 times and more): the account goes back to its own
+	// interval now, not after one more long wait (2026-12-26: 22 h).
 	_, err := f.DB.Exec(ctx, `UPDATE account_schedule s SET user_id = coalesce(s.user_id, $2),
 			consecutive_failures = CASE WHEN $3 THEN 0 ELSE s.consecutive_failures + 1 END,
 			last_success_at = CASE WHEN $3 THEN greatest(s.last_success_at, $4) ELSE s.last_success_at END,
@@ -593,6 +596,7 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 			inactive_since = CASE WHEN $6 THEN coalesce(s.inactive_since, $7) ELSE NULL END,
 			next_run_at = CASE WHEN $6 THEN greatest(s.next_run_at, $7::timestamptz + make_interval(secs =>
 				CASE WHEN $7::timestamptz - coalesce(s.inactive_since, $7) < make_interval(secs => $10::float8) THEN $8::float8 ELSE $11::float8 END))
+				WHEN $3 AND s.consecutive_failures > 0 THEN least(s.next_run_at, $7::timestamptz + make_interval(secs => s.interval_seconds))
 				ELSE s.next_run_at END,
 			posts_per_day = r.per_day, last_post_at = coalesce(r.last_post, s.last_post_at)
 		FROM (SELECT count(*) FILTER (WHERE created_at > $7::timestamptz - interval '30 days') / 30.0 AS per_day,

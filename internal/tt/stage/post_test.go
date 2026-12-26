@@ -717,7 +717,14 @@ func TestRepliesOwnPace(t *testing.T) {
 	if replies == 0 {
 		t.Fatal("no reply calls")
 	}
-	if p.keys[key+":replies"] != replies || p.keys[key] < len(h.env.Requests("/api/comment/list/")) {
+	if p.keys[key+":replies:p2"] != replies || p.keys[key] < len(h.env.Requests("/api/comment/list/")) {
 		t.Errorf("paces %v for %d reply calls", p.keys, replies)
+	}
+	// The account's checks don't wait behind its backfill either.
+	for _, l := range []tkstaskv1.Lane{tkstaskv1.Lane_LANE_P0, tkstaskv1.Lane_LANE_P1} {
+		if commentBucket(l) == commentBucket(tkstaskv1.Lane_LANE_P2) || replyBucket(l) == replyBucket(tkstaskv1.Lane_LANE_P2) ||
+			commentBucket(l) == replyBucket(l) {
+			t.Errorf("lane %v: paces %q and %q", l, commentBucket(l), replyBucket(l))
+		}
 	}
 }

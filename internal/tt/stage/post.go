@@ -102,7 +102,7 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		cursor := offset(st.Cursor)
 		resp, err := d.Client.Do(ctx, id, graphql.Request{Query: commentsQuery,
 			Vars:   map[string]any{"item_id": sc.PostId, "count": d.Cfg.TT.CommentsPageSize, "cursor": cursor},
-			PageID: sc.UserId, Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
+			PageID: sc.UserId, PageBucket: commentBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
 		c["requests"]++
 		if err != nil {
 			return requestFailed(t, st.Cursor, err, c)
@@ -571,7 +571,7 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		cursor := offset(st.Cursor)
 		resp, err := d.Client.Do(ctx, id, graphql.Request{Query: repliesQuery,
 			Vars:   map[string]any{"item_id": sc.PostId, "comment_id": sc.CommentId, "count": d.Cfg.TT.RepliesPageSize, "cursor": cursor},
-			PageID: sc.UserId, PageBucket: repliesBucket, Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
+			PageID: sc.UserId, PageBucket: replyBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
 		c["requests"]++
 		if err != nil {
 			return requestFailed(t, st.Cursor, err, c)
@@ -633,12 +633,26 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	return done(c)
 }
 
-// repliesBucket gives an account's reply calls a pace of their own
-// (tt.account_rps), apart from its comment calls. A busy post hands on
-// thousands of threads: on one shared pace those waiting crowded out the
-// account's comment reads, which bring about twenty times as much a call
-// (2026-12-26: comments nearly stood still for 35 minutes).
-const repliesBucket = "replies"
+// commentBucket and replyBucket name the pace (tt.account_rps) of an
+// account's comment and reply calls: each kind has its own, and so have the
+// backfill lane's. A busy post hands on thousands of threads; on one shared
+// pace those waiting crowded out the account's comment reads, which bring
+// about twenty times as much a call (2026-12-26: comments nearly stood
+// still for 35 minutes), and an account's checks waited behind the replies
+// of its own year's walk.
+func commentBucket(lane tkstaskv1.Lane) string {
+	if lane == tkstaskv1.Lane_LANE_P2 {
+		return ""
+	}
+	return "comments"
+}
+
+func replyBucket(lane tkstaskv1.Lane) string {
+	if lane == tkstaskv1.Lane_LANE_P2 {
+		return "replies:p2"
+	}
+	return "replies"
+}
 
 // offset reads a comment stream's saved cursor: TikTok's offset.
 func offset(saved string) int64 {
