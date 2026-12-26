@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -687,5 +688,36 @@ func TestMarkedPostReadAgainByWalk(t *testing.T) {
 	}
 	if h.d.Ckpt.Incomplete(ctx, post) != "" {
 		t.Error("the mark stayed after a whole read")
+	}
+}
+
+// paces records the keys calls were paced by.
+type paces struct {
+	mu   sync.Mutex
+	keys map[string]int
+}
+
+func (p *paces) Wait(_ context.Context, key string, _ int) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keys[key]++
+	return nil
+}
+
+// An account's reply calls have a pace apart from its comment calls, so a
+// busy post's threads can't hold up the comments of the others.
+func TestRepliesOwnPace(t *testing.T) {
+	h := commentHarness(t, tttest.Options{Faults: signedComments}, &testSigner{})
+	p := &paces{keys: map[string]int{}}
+	h.d.Client.Limiter = p
+	acc := h.env.World.Accounts()[0]
+	h.check("paces", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
+	key := "page:" + strconv.FormatInt(acc.UID, 10)
+	replies := len(h.env.Requests("/api/comment/list/reply/"))
+	if replies == 0 {
+		t.Fatal("no reply calls")
+	}
+	if p.keys[key+":replies"] != replies || p.keys[key] < len(h.env.Requests("/api/comment/list/")) {
+		t.Errorf("paces %v for %d reply calls", p.keys, replies)
 	}
 }
