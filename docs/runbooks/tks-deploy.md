@@ -127,7 +127,7 @@ Symptoms of a missing address: connection timeouts (not refusals) to that servic
 
 The dashboard `tks / Overview` (`files/dashboards/tks-overview.json`): traffic and blocks, AIMD, breakers, operations and parsers, the pipeline, jobs and coverage, the budget, media and the API. The objectives (A1, A2, A5) have their own alerts and runbook ([`tks-objectives.md`](tks-objectives.md)); the canary and the signer theirs ([`tks-canary.md`](tks-canary.md)).
 
-`TksAPIErrors`: read the API's logs and the database's. `TksCommentCompletenessLow` and `TksDeletionChecksSkipped`: comment reads end short of TikTok's comment count; look first at refused signed calls (`TksSignedCallsRefused`, the signer's pages) and at drift.
+`TksAPIErrors`: read the API's logs and the database's. `TksCommentCompletenessLow` and `TksDeletionChecksSkipped`: comment reads end short of TikTok's comment count; look first at refused signed calls (`TksSignedCallsRefused`, the signer's pages) and at drift. A deletion check is made only on a post read whole before and now again, and passes when the read returned TikTok's count within a tenth; TikTok also counts comments it doesn't show, so some posts never pass. A skipped check loses nothing but that post's deletions. Query 5 of [`deploy/sql/progress.sql`](../../deploy/sql/progress.sql) shows which posts end short, by size and age: small or old ones are TikTok's hidden comments; many recent posts of 100 comments and more ending far short are a fault.
 
 ## Block storm
 

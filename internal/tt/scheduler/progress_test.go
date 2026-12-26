@@ -1,0 +1,62 @@
+package scheduler
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The owner's counts-only queries (deploy/sql/progress.sql) run on the
+// schema as it is, and none of them returns an account's handle.
+func TestProgressQueries(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status) VALUES (73, 'SEC73', 'unchecked', '\x01', 'active')`)
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, created_at)
+		VALUES ('u:unchecked', 73, 9900, now(), now(), now() - interval '9 hours')`)
+	e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, user_id, params, status, error, counters, created_at, finished_at)
+		VALUES (gen_random_uuid(), 'scheduled', 2, 'incremental', 'u:unchecked', 73, '{}', 'partial',
+			'{"message": "stalled with pending tasks", "pending_tasks": 3}', '{"posts": 1}', now() - interval '8 hours', now()),
+		(gen_random_uuid(), 'scheduled', 2, 'incremental', 'u:unchecked', 73, '{}', 'failed',
+			'{"message": "account u:unchecked: refused"}', '{}', now() - interval '7 hours', now())`)
+	raw, err := os.ReadFile("../../../deploy/sql/progress.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for l := range strings.Lines(string(raw)) {
+		if !strings.HasPrefix(l, "--") {
+			lines = append(lines, l)
+		}
+	}
+	var last []string
+	n := 0
+	for q := range strings.SplitSeq(strings.Join(lines, ""), ";") {
+		if strings.TrimSpace(q) == "" {
+			continue
+		}
+		n++
+		last = nil
+		rows, err := e.db.Query(ctx, `SELECT to_jsonb(x)::text FROM (`+q+`) x`)
+		if err != nil {
+			t.Fatalf("query %d: %v", n, err)
+		}
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(s, "unchecked:") || strings.Contains(s, "u:unchecked") || strings.Contains(s, "SEC73") {
+				t.Errorf("query %d names the account: %s", n, s)
+			}
+			last = append(last, s)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("query %d: %v", n, err)
+		}
+	}
+	if n < 9 || len(last) != 2 || !strings.Contains(last[0], `"other"`) || !strings.Contains(last[1], "stalled with pending tasks") {
+		t.Errorf("%d queries; the unchecked account's jobs: %v", n, last)
+	}
+}
