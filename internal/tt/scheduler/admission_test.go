@@ -178,13 +178,25 @@ func TestImportTenThousand(t *testing.T) {
 		t.Fatalf("report: added %d queued %d queue %+v", rep.Added, rep.Queued, rep.Queue)
 	}
 	e.cfg.Scheduler.PlannerBatch = 1000
-	p := &Planner{DB: e.db, Dispatch: e.disp, Cfg: e.cfg, Now: func() time.Time { return now.Add(time.Minute) }}
-	if err := p.Tick(ctx); err != nil {
-		t.Fatal(err)
-	}
+	at := now.Add(time.Minute)
+	p := &Planner{DB: e.db, Dispatch: e.disp, Cfg: e.cfg, Now: func() time.Time { return at }}
+	// The monitored accounts' checks start with the first tick; the hour's
+	// 25 new accounts in steps, never all at once.
 	var checks, backfills int64
-	_ = e.db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE account_ref LIKE 'u:monitored%'), count(*) FILTER (WHERE account_ref LIKE 'u:acct%')
-		FROM jobs`).Scan(&checks, &backfills)
+	for step := range 12 {
+		before := backfills
+		if err := p.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE account_ref LIKE 'u:monitored%'), count(*) FILTER (WHERE account_ref LIKE 'u:acct%')
+			FROM jobs`).Scan(&checks, &backfills); err != nil {
+			t.Fatal(err)
+		}
+		if n := backfills - before; n > 5 || step == 0 && (n == 0 || checks != 20) {
+			t.Errorf("step %d: %d new accounts started, %d checks", step, n, checks)
+		}
+		at = at.Add(5 * time.Minute)
+	}
 	if checks != 20 || backfills != 25 {
 		t.Errorf("%d checks of monitored accounts (want 20) and %d new accounts started (want 25)", checks, backfills)
 	}
