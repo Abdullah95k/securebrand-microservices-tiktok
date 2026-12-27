@@ -7,7 +7,7 @@ What tks must achieve is [build brief §8](../tiktok/build-brief.md#8-acceptance
 **Target:** at least 99 % of the day's scheduled list checks succeed within their interval (2 h 45 min unless the account's schedule says otherwise), and no active account goes more than 6 h without a successful check.
 
 - `tks_checks_total{kind, result, window}` counts every scheduled job that ended: `kind` is `check`, `walk` (a metrics walk standing in for a check) or `backfill`; `result` is the job's status (`completed`, `partial`, `failed`, or the reaper's verdict for a job that stopped making progress); `window` is `in` when the job ended within its account's interval of being started (a backfill: within 48 h, A3), `late` otherwise. A reaped job is always `late`.
-- `tks_account_check_oldest_seconds` (the leader scheduler, every 5 minutes): the time since the active account with the oldest successful check last succeeded.
+- `tks_account_check_oldest_seconds` (the leader scheduler, every 5 minutes): the time since the active account with the oldest successful check last succeeded, or since its admission before its first; accounts still waiting for admission are left out.
 
 Share of the day's checks that met A1:
 
