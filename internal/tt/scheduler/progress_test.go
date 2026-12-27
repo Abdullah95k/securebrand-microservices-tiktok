@@ -18,7 +18,8 @@ func TestProgressQueries(t *testing.T) {
 	ctx := context.Background()
 	e.exec(t, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status) VALUES (73, 'SEC73', 'unchecked', '\x01', 'active')`)
 	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at, created_at)
-		VALUES ('u:unchecked', 73, 9900, now(), now(), now() - interval '9 hours')`)
+		VALUES ('u:unchecked', 73, 9900, now(), now() - interval '9 hours', now() - interval '9 hours'),
+		       ('u:waiting', NULL, 9900, now(), NULL, now() - interval '20 hours')`) // not admitted yet: not unchecked
 	e.exec(t, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, user_id, params, status, error, counters, created_at, finished_at)
 		VALUES (gen_random_uuid(), 'scheduled', 2, 'incremental', 'u:unchecked', 73, '{}', 'partial',
 			'{"message": "stalled with pending tasks", "pending_tasks": 3}', '{"posts": 1}', now() - interval '8 hours', now()),

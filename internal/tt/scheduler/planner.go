@@ -445,10 +445,12 @@ func (p *Planner) TierGauges(ctx context.Context) error {
 	for _, st := range []string{"active", "private", "unavailable", "banned", "unknown"} {
 		metrics.ScheduledAccounts.WithLabelValues(st).Set(seen[st])
 	}
+	// An account counts from its admission: one still waiting for it has no
+	// check to miss (2026-12-27: 2,200 waiting hid the real cases for days).
 	var oldest float64
-	if err := p.DB.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM $1::timestamptz - min(coalesce(s.last_success_at, s.created_at))), 0)
+	if err := p.DB.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM $1::timestamptz - min(coalesce(s.last_success_at, s.admitted_at))), 0)
 		FROM account_schedule s LEFT JOIN accounts a ON a.user_id = s.user_id
-		WHERE s.enabled AND coalesce(a.status, 'active') = 'active'`, p.now()).Scan(&oldest); err != nil {
+		WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active'`, p.now()).Scan(&oldest); err != nil {
 		return err
 	}
 	metrics.CheckOldest.Set(math.Max(oldest, 0))
@@ -457,7 +459,7 @@ func (p *Planner) TierGauges(ctx context.Context) error {
 	// the last, at its next check; past a further day it is overdue.
 	var overdue int64
 	if err := p.DB.QueryRow(ctx, `SELECT count(*) FROM account_schedule s JOIN accounts a ON a.user_id = s.user_id
-		WHERE s.enabled AND a.status = 'active'
+		WHERE s.enabled AND s.admitted_at IS NOT NULL AND a.status = 'active'
 		  AND coalesce(a.profile_refreshed_at, a.first_seen_at) < $1::timestamptz - make_interval(secs => $2)`,
 		p.now(), (p.Cfg.TT.Freshness.AccountRefresh + 24*time.Hour).Seconds()).Scan(&overdue); err != nil {
 		return err

@@ -14,7 +14,7 @@ LEFT JOIN tt.jobs j ON j.job_id = s.last_job_id
 CROSS JOIN LATERAL (SELECT count(*) AS n FROM tt.jobs o WHERE o.account_ref = s.account_ref AND o.lane = 2
     AND o.status IN ('running', 'finalizing')) r
 WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active'
-  AND coalesce(s.last_success_at, s.created_at) < now() - interval '6 hours'
+  AND coalesce(s.last_success_at, s.admitted_at) < now() - interval '6 hours'
 GROUP BY 1 ORDER BY 2 DESC;
 
 -- 2. Jobs still open, by lane (1 on demand, 2 checks, 3 backfills and walks).
@@ -95,15 +95,15 @@ WHERE s.enabled AND p.first_mode IN ('incremental', 'refresh') AND p.stored_at >
 GROUP BY 1, 2 ORDER BY 1, 2;
 
 -- 6. The last five jobs of the (at most five) accounts longest without a
---    successful check, over 6 hours: numbered, not named. An error's text is
+--    successful check since their admission, over 6 hours: numbered, not named. An error's text is
 --    shown only where it is the reaper's own; others may name an account.
 WITH u AS (
-    SELECT s.*, row_number() OVER (ORDER BY coalesce(s.last_success_at, s.created_at)) AS n
+    SELECT s.*, row_number() OVER (ORDER BY coalesce(s.last_success_at, s.admitted_at)) AS n
     FROM tt.account_schedule s LEFT JOIN tt.accounts a ON a.user_id = s.user_id
-    WHERE s.enabled AND coalesce(a.status, 'active') = 'active'
-      AND coalesce(s.last_success_at, s.created_at) < now() - interval '6 hours'
+    WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active'
+      AND coalesce(s.last_success_at, s.admitted_at) < now() - interval '6 hours'
     ORDER BY n LIMIT 5)
-SELECT u.n AS account, u.admitted_at IS NOT NULL AS admitted,
+SELECT u.n AS account, round(extract(epoch FROM now() - u.admitted_at) / 3600, 1) AS admitted_hours_ago,
        round(extract(epoch FROM now() - u.last_success_at) / 3600, 1) AS success_hours_ago, u.consecutive_failures AS failures,
        round(extract(epoch FROM u.next_run_at - now()) / 3600, 1) AS next_in_hours,
        j.kind, j.lane, j.mode, j.params->>'walk' AS walk, j.status,

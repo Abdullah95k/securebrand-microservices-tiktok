@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	dto "github.com/prometheus/client_model/go"
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
@@ -297,5 +299,34 @@ func TestSuccessEndsBackoff(t *testing.T) {
 		if hours < c.hours-0.1 || hours > c.hours+0.1 {
 			t.Errorf("%s: next check in %.2f h, want %.2f", c.name, hours, c.hours)
 		}
+	}
+}
+
+// The oldest check counts from an account's admission: accounts waiting for
+// it have no check to miss, and must not hide one that has.
+func TestOldestCheckLeavesOutWaiting(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	p := &Planner{DB: e.db, Cfg: e.cfg, Now: time.Now}
+	oldest := func() float64 {
+		t.Helper()
+		if err := p.TierGauges(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var m dto.Metric
+		if err := metrics.CheckOldest.Write(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m.GetGauge().GetValue() / 3600
+	}
+	e.exec(t, `INSERT INTO account_schedule (account_ref, interval_seconds, next_run_at, admitted_at, created_at) VALUES
+		('u:waiting', 9900, now(), NULL, now() - interval '30 hours'),
+		('u:fresh', 9900, now(), now() - interval '1 hour', now() - interval '30 hours')`)
+	if h := oldest(); h < 0.9 || h > 1.1 {
+		t.Errorf("oldest %.1f h with one account waiting and one admitted an hour ago, want 1", h)
+	}
+	e.exec(t, `UPDATE account_schedule SET last_success_at = now() - interval '8 hours' WHERE account_ref = 'u:fresh'`)
+	if h := oldest(); h < 7.9 || h > 8.1 {
+		t.Errorf("oldest %.1f h, want the 8 of the admitted account", h)
 	}
 }
