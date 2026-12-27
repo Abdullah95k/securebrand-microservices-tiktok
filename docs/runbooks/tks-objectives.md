@@ -37,6 +37,7 @@ sum(increase(tks_checks_total{kind=~"check|walk",result=~"completed|partial",win
 **Target:** at least 99 % of new public posts queryable in Postgres within 3 h of their `createTime`, the median within 1.5 h, 99.9 % within 6 h.
 
 - `tks_post_store_delay_seconds{mode}` (the persister): for each post written for the first time, its row's time less its `createTime`, when the read that found it was a scheduled check (`incremental`) or a metrics walk standing in for one (`refresh`). Posts a backfill found are not new and are not counted.
+- Query 5b of [`deploy/sql/progress.sql`](../../deploy/sql/progress.sql) groups the last day's new posts by delay and counts those an earlier check should have found but did not.
 - In Postgres, `tt.posts.stored_at` and `first_mode` keep the same for every post written since M6c, so the share can be computed for any period:
 
 ```
