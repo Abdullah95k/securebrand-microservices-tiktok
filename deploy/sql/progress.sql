@@ -75,6 +75,25 @@ CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE c.depth = 0) AS top, count(*) 
 WHERE s.enabled AND p.comments_state = 'complete' AND p.comment_count > 0 AND p.comments_synced_at > now() - interval '6 hours'
 GROUP BY 1, 2 ORDER BY 1, 2;
 
+-- 5b. New posts of the last 24 hours found by a check, by how long after
+--     posting they were stored, and how many an earlier check should have
+--     found: one that began after the post and 10 minutes or more before it
+--     was stored. missed_age: how old the post was at the last such check
+--     (minutes, median and most). Many missed at a young age: TikTok's list
+--     shows a post late; few missed: the checks come too seldom.
+SELECT p.first_mode AS mode, CASE WHEN x.delay < 30 THEN '1: under 30 min' WHEN x.delay < 60 THEN '2: 30 to 60' WHEN x.delay < 90 THEN '3: 60 to 90'
+           WHEN x.delay < 120 THEN '4: 90 to 120' WHEN x.delay < 180 THEN '5: 120 to 180' WHEN x.delay < 360 THEN '6: 3 to 6 h' ELSE '7: over 6 h' END AS stored_after,
+       count(*) AS posts, count(DISTINCT p.user_id) AS accounts, count(m.age) AS missed_before,
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY m.age)::numeric) AS missed_age_median, round(max(m.age)) AS missed_age_most
+FROM tt.posts p JOIN tt.account_schedule s ON s.user_id = p.user_id
+CROSS JOIN LATERAL (SELECT extract(epoch FROM p.stored_at - p.created_at) / 60 AS delay) x
+LEFT JOIN LATERAL (SELECT extract(epoch FROM max(j.created_at) - p.created_at) / 60 AS age FROM tt.jobs j
+    WHERE j.account_ref = s.account_ref AND j.kind = 'scheduled' AND j.status IN ('completed', 'partial', 'running', 'finalizing')
+      AND j.created_at > p.created_at AND j.created_at < p.stored_at - interval '10 minutes') m ON true
+WHERE s.enabled AND p.first_mode IN ('incremental', 'refresh') AND p.stored_at > now() - interval '24 hours'
+  AND p.created_at > now() - interval '7 days'
+GROUP BY 1, 2 ORDER BY 1, 2;
+
 -- 6. The last five jobs of the (at most five) accounts longest without a
 --    successful check, over 6 hours: numbered, not named. An error's text is
 --    shown only where it is the reaper's own; others may name an account.
