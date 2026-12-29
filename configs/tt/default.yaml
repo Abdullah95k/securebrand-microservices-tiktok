@@ -209,6 +209,9 @@ tt:
     account_refresh: 24h
     # The profile page, the only source of the bio link.
     page_refresh: 168h
+    # Refreshes an hour the exits' page loads carry (tt.proxy.page_loads):
+    # with more due, the accounts read longest ago go first. 0: no order.
+    refresh_per_hour: 0
     # New accounts: every post back this far, or to the first post.
     backfill_days: 365
     # While the budget pauses the backfill lane (p2): a new account's first
@@ -273,6 +276,10 @@ tt:
       min_page_posts: 14
       # More candidates than this on one page is a reading problem.
       max_per_page: 3
+      # true: such a page's candidates are checked too, one by one on their
+      # own pages, until one is still public. false: none is, and an account
+      # that removed many posts at once is counted again on every walk.
+      check_crowded: false
       # Post pages one account check reads to confirm candidates (93 KB
       # and 1.3 s each: C3 §5).
       max_checks: 5

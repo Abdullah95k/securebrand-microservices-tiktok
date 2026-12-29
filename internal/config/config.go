@@ -861,6 +861,11 @@ type Freshness struct {
 	// page's, the bio link's only source.
 	AccountRefresh time.Duration `koanf:"account_refresh"`
 	PageRefresh    time.Duration `koanf:"page_refresh"`
+	// RefreshPerHour is how many account refreshes an hour the exits' page
+	// loads carry. When more are due, the accounts read longest ago go
+	// first: a check refreshes its account only when it is among the
+	// refresh_per_hour x list_interval oldest. 0: every due check tries.
+	RefreshPerHour int `koanf:"refresh_per_hour"`
 	// BackfillDays is how far back a new account is read.
 	BackfillDays int `koanf:"backfill_days"`
 	// FirstReadDays: while the budget pauses the backfill lane, an account
@@ -959,6 +964,12 @@ type PostsUnavailable struct {
 	// MaxPerPage: more candidates than this on one page is treated as a
 	// reading problem, and none is checked.
 	MaxPerPage int `koanf:"max_per_page"`
+	// CheckCrowded checks the candidates of a page with more than
+	// MaxPerPage of them too, one by one, until one is still public (then
+	// the page is a reading problem). Off: such a page checks and marks
+	// nothing (discovery-plan.md §17), so an account that removed many
+	// posts at once is never settled.
+	CheckCrowded bool `koanf:"check_crowded"`
 	// MaxChecks caps the post pages one account check reads to confirm
 	// candidates; the rest wait for a later walk over their dates.
 	MaxChecks int `koanf:"max_checks"`
@@ -1559,6 +1570,9 @@ func (t TT) validate() []error {
 	}
 	if t.Comments.DeletionSlack < 0 || t.Comments.DeletionSlack > 1 {
 		errs = append(errs, fmt.Errorf("tt.comments.deletion_slack %v must be between 0 and 1", t.Comments.DeletionSlack))
+	}
+	if t.Freshness.RefreshPerHour < 0 {
+		errs = append(errs, errors.New("tt.freshness.refresh_per_hour must be >= 0 (0: no order)"))
 	}
 	if t.Comments.MaxPerPost < 0 {
 		errs = append(errs, errors.New("tt.comments.max_per_post must be >= 0 (0: no cap)"))

@@ -56,7 +56,7 @@ func (s *EntryStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	if sc.PageSeenAt == nil {
 		sc.PageSeenAt = now
 	}
-	if out, stop := s.A.profile(ctx, t, sc, id, c); stop {
+	if out, stop := s.A.profile(ctx, t, sc, id, false, c); stop {
 		return out
 	}
 	if sc.SecUid == "" {

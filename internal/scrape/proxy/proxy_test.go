@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,6 +164,89 @@ func TestPortsOfOneHostAreSeparateExits(t *testing.T) {
 	}
 	if len(seen) != 9 {
 		t.Fatalf("the other ports serve: %d", len(seen))
+	}
+}
+
+// Two packages of one provider: the same host and ports, another login each.
+// Every address is an exit of its own, with its own pace, breaker and saved
+// sessions, and no name tells the login.
+func TestLoginsBehindOnePortAreSeparateExits(t *testing.T) {
+	cfg := config.Proxy{Tiers: []config.ProxyTier{{Name: "isp", Kind: "static_list", Endpoints: []string{
+		"http://alice:p1@isp.proxy.example:10001", "http://alice:p1@isp.proxy.example:10002", "http://alice:p1@isp.proxy.example:10003",
+		"http://bob:p2@isp.proxy.example:10001", "http://bob:p2@isp.proxy.example:10002"}}},
+		Routing: map[string][]string{"default": {"isp"}}, Breaker: breaker.Config{MinEvents: 4, OpenRate: 0.5, Cooldown: time.Hour},
+		PageLoads: config.PageLoads{Interval: time.Hour, Backoff: time.Hour, MaxBackoff: time.Hour}}
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps := map[string]Endpoint{}
+	for range 5 {
+		ep, err := p.Next("isp") // each takes its exit's page load
+		if err != nil {
+			t.Fatalf("after %d of 5 addresses: %v", len(eps), err)
+		}
+		if strings.Contains(ep.Exit+ep.Bucket, "alice") || strings.Contains(ep.Exit+ep.Bucket, "bob") {
+			t.Fatalf("a login in a name: %q %q", ep.Exit, ep.Bucket)
+		}
+		eps[ep.Exit] = ep
+	}
+	if n := p.Exits()["isp"]; len(eps) != 5 || n.Usable != 5 {
+		t.Fatalf("%d exits, %+v, want 5", len(eps), n)
+	}
+	if _, ok := eps["isp|isp.proxy.example:10003"]; !ok {
+		t.Fatalf("an address alone on its port keeps its name: %v", eps)
+	}
+	if _, err := p.Next("isp"); !errors.Is(err, ErrExitsPaced) {
+		t.Fatalf("%v, want every address paced", err)
+	}
+	// The names hold when the file's order changes.
+	turned := slices.Clone(cfg.Tiers[0].Endpoints)
+	slices.Reverse(turned)
+	cfg.Tiers = []config.ProxyTier{{Name: "isp", Kind: "static_list", Endpoints: turned}}
+	q, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for exit, ep := range eps {
+		for _, pool := range []*Pool{p, q} {
+			if got, ok := pool.Resume("isp", exit); !ok || got.URL != ep.URL {
+				t.Errorf("%s resumes on another address", exit)
+			}
+			if got, ok := pool.Endpoint("isp", exit, ""); !ok || got.URL != ep.URL {
+				t.Errorf("%s is signed for on another address", exit)
+			}
+		}
+	}
+	// One blocked: its twin serves on.
+	const old = "isp|isp.proxy.example:10001"
+	var twins []Endpoint
+	for exit, ep := range eps {
+		if sharesName(exit, old) {
+			twins = append(twins, ep)
+		}
+	}
+	block(p, twins[0], 4)
+	if !p.IsOpen(twins[0]) || p.IsOpen(twins[1]) {
+		t.Fatal("a block must cool one address, not both")
+	}
+
+	// What the release before saved, under the shared name: sessions are
+	// spread over both, tks-signer finds one, and both wait out the pace.
+	a, okA := q.Resume("isp", old)
+	b, okB := q.Resume("isp", old)
+	if !okA || !okB || a.URL == b.URL {
+		t.Fatal("old sessions are not spread over the addresses")
+	}
+	if _, ok := q.Endpoint("isp", old, ""); !ok {
+		t.Fatal("an old crawler's exit is not found")
+	}
+	q.RestorePageGate(map[string]ExitState{old: {Next: time.Now().Add(30 * time.Minute)}})
+	if q.CanLoadPage(a) || q.CanLoadPage(b) {
+		t.Fatal("an address loads a page before the saved wait ends")
+	}
+	if !q.CanLoadPage(eps["isp|isp.proxy.example:10003"]) {
+		t.Fatal("an address without a saved wait waits")
 	}
 }
 

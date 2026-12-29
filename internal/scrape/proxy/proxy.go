@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,8 +33,10 @@ type Endpoint struct {
 	// Bucket groups exits that Facebook likely treats alike: the /24 of a
 	// static endpoint, or a gateway and country. Breakers work per bucket.
 	Bucket string
-	// Exit names one static exit (tier|host:port) for its page-load gate;
-	// empty for gateways and direct egress.
+	// Exit names one static exit for its page-load gate, its saved sessions
+	// and tks-signer: tier|host:port, with "#" and a digest of the user name
+	// when several endpoints share that host and port (exitNames). Empty for
+	// gateways and direct egress.
 	Exit string
 	// Gate is the page-load gate a gateway's sessions share
 	// ("<tier>|gateway") when proxy.page_loads.gateways is on: a gateway
@@ -100,16 +103,23 @@ func New(cfg config.Proxy) (*Pool, error) {
 				return nil, fmt.Errorf("proxy: tier %s has no endpoints", t.Name)
 			}
 			sl := &staticList{name: t.Name, endpoints: t.Endpoints, country: t.Country}
+			urls := make([]*url.URL, len(t.Endpoints))
 			for i, e := range t.Endpoints {
 				// Never echo the value: it holds the proxy's credentials.
 				u, err := url.Parse(e)
 				if err != nil || u.Scheme == "" || u.Hostname() == "" {
 					return nil, fmt.Errorf("proxy: tier %s endpoint %d is not a URL like http://user:pass@host:port", t.Name, i+1)
 				}
-				exit := t.Name + "|" + net.JoinHostPort(u.Hostname(), u.Port())
-				sl.buckets = append(sl.buckets, staticBucket(t.Name, e))
-				sl.exits = append(sl.exits, exit)
-				p.pages.gate(exit)
+				urls[i] = u
+			}
+			sl.exits = exitNames(t.Name, urls)
+			for i, e := range t.Endpoints {
+				bucket := staticBucket(t.Name, e)
+				if name, suffix, shared := strings.Cut(sl.exits[i], "#"); shared && bucket == name {
+					bucket += "#" + suffix // named by host and port: one IP each
+				}
+				sl.buckets = append(sl.buckets, bucket)
+				p.pages.gate(sl.exits[i])
 			}
 			p.tiers[t.Name] = sl
 		case "gateway":
@@ -150,6 +160,39 @@ func New(cfg config.Proxy) (*Pool, error) {
 		}
 	}
 	return p, nil
+}
+
+// exitNames names a static tier's exits. A provider can sell several
+// packages behind one hostname, where host and port repeat and only the
+// login tells the IPs apart (2026-12-29: 40 addresses on 20 ports counted as
+// 20, so they got half their page loads, one's block cooled both, and a
+// saved session could resume on the other's IP). Those names get a digest of
+// the user name, never the name itself: exits are logged and are metric
+// labels. Unlike the place in the list, it survives a reordered file.
+func exitNames(tier string, urls []*url.URL) []string {
+	users := map[string]map[string]bool{}
+	names := make([]string, len(urls))
+	for i, u := range urls {
+		names[i] = tier + "|" + net.JoinHostPort(u.Hostname(), u.Port())
+		if users[names[i]] == nil {
+			users[names[i]] = map[string]bool{}
+		}
+		users[names[i]][u.User.Username()] = true
+	}
+	for i, u := range urls {
+		if len(users[names[i]]) > 1 {
+			sum := sha256.Sum256([]byte(u.User.Username()))
+			names[i] += "#" + hex.EncodeToString(sum[:4])
+		}
+	}
+	return names
+}
+
+// sharesName reports whether exit is one of the exits that shared the name
+// old before exits behind one host and port were told apart.
+func sharesName(exit, old string) bool {
+	name, _, shared := strings.Cut(exit, "#")
+	return shared && name == old
 }
 
 // RoutingClasses are the keys fb.proxy.routing takes: the query classes
@@ -318,7 +361,9 @@ func (p *Pool) ObservePageLoad(ep Endpoint, c detect.Class) {
 // Resume returns the endpoint of exit on tier, to rebuild there a session
 // saved before a restart (session.Pool.Resume). It is false when tier no
 // longer has that exit, or its bucket is cooling down. Only static exits and
-// direct egress resume: a gateway's sticky sessions expire.
+// direct egress resume: a gateway's sticky sessions expire. A name from
+// before exits behind one host and port were told apart does not say which
+// one the session used: such sessions are spread over them, once.
 func (p *Pool) Resume(tier, exit string) (Endpoint, bool) {
 	switch t := p.tiers[tier].(type) {
 	case *staticList:
@@ -327,6 +372,16 @@ func (p *Pool) Resume(tier, exit string) (Endpoint, bool) {
 				ep := t.endpoint(i)
 				return ep, !p.IsOpen(ep)
 			}
+		}
+		var shared []int
+		for i, e := range t.exits {
+			if sharesName(e, exit) {
+				shared = append(shared, i)
+			}
+		}
+		if len(shared) > 0 {
+			ep := t.endpoint(shared[int((t.old.Add(1)-1)%uint64(len(shared)))])
+			return ep, !p.IsOpen(ep)
 		}
 	case direct:
 		return Endpoint{Tier: t.name}, exit == ""
@@ -345,7 +400,9 @@ func (p *Pool) Endpoint(tier, exit, session string) (Endpoint, bool) {
 	switch t := p.tiers[tier].(type) {
 	case *staticList:
 		for i, e := range t.exits {
-			if e == exit {
+			// Or a name exits shared, from a crawler of the release before:
+			// a page signs for any exit (T27), so the first one does.
+			if e == exit || sharesName(e, exit) {
 				return t.endpoint(i), true
 			}
 		}
@@ -408,6 +465,7 @@ type staticList struct {
 	exits     []string // parallel to endpoints: tier|host:port
 	country   string
 	next      atomic.Uint64
+	old       atomic.Uint64 // sessions resumed by a name their exits shared
 }
 
 func (s *staticList) Name() string      { return s.name }

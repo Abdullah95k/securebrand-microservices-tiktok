@@ -172,6 +172,10 @@ config:
     # weeks to 30 days (busier accounts: 6 h, daily, weekly). Its list is
     # still checked every 2 h 45 min, so a new post lands within 3 h.
     freshness:
+      # Two account pods load up to 240 pages an hour (40 addresses, one
+      # each per pod in 20 minutes), new identities' included: refreshes get
+      # 200, the accounts read longest ago first.
+      refresh_per_hour: 200
       quiet_below_posts_per_day: 0.142857
       quiet_comment_windows:
         - {max_age: 48h, interval: 24h}

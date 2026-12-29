@@ -57,7 +57,7 @@ func TestDueRefreshTakesAnExitThatCanLoad(t *testing.T) {
 	get := func(tk *tkstaskv1.Task, sc *tkstaskv1.AccountScope) *session.Identity {
 		t.Helper()
 		start := time.Now()
-		id, err := s.listIdentity(ctx, tk, sc)
+		id, err := s.listIdentity(ctx, tk, s.refreshDue(ctx, tk, sc, map[string]int64{}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,5 +124,55 @@ func TestEmptyPageKnowsStoredPosts(t *testing.T) {
 	s.emptyPage(ctx, acc.UID, newest.Add(day).UnixMilli())
 	if count("none")-before != 1 {
 		t.Error("posts no longer public count as hidden")
+	}
+}
+
+// With more refreshes due than the exits carry, the accounts read longest
+// ago go first; one never read, or asked for on demand, does not wait.
+func TestOldestRefreshGoesFirst(t *testing.T) {
+	h := newHarness(t, tttest.Options{})
+	ctx := context.Background()
+	h.d.Cfg.TT.Freshness.RefreshPerHour = 1 // two until the next check (2 h 45 min)
+	now := h.d.now()
+	ago := func(hours int) *timestamppb.Timestamp {
+		return timestamppb.New(now.Add(-time.Duration(hours) * time.Hour))
+	}
+	for i, hours := range []int{70, 60, 50, 40} {
+		uid := int64(9000 + i)
+		if _, err := h.d.DB.Exec(ctx, `INSERT INTO accounts (user_id, sec_uid, username, author_key, status, profile_refreshed_at)
+			VALUES ($1, 'S' || $1::bigint, 'u' || $1::bigint, '\x01', 'active', $2)`, uid, ago(hours).AsTime()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.d.DB.Exec(ctx, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at)
+			VALUES ('id:' || $1::bigint, $1, 9900, now(), now())`, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &AccountStage{D: h.d}
+	p1, p0 := &tkstaskv1.Task{Lane: tkstaskv1.Lane_LANE_P1}, &tkstaskv1.Task{Lane: tkstaskv1.Lane_LANE_P0}
+	for _, tc := range []struct {
+		name string
+		tk   *tkstaskv1.Task
+		seen *timestamppb.Timestamp
+		want bool
+	}{
+		{"the oldest", p1, ago(70), true},
+		{"the second", p1, ago(60), true},
+		{"the third", p1, ago(50), false},
+		{"on demand", p0, ago(50), true},
+		{"never read", p1, nil, true},
+		{"not due", p1, ago(1), false},
+	} {
+		c := map[string]int64{}
+		if got := s.refreshDue(ctx, tc.tk, &tkstaskv1.AccountScope{AccountSeenAt: tc.seen, PageSeenAt: tc.seen}, c); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+		if waits := c["refresh_waits"] == 1; waits != (tc.name == "the third") {
+			t.Errorf("%s: counters %v", tc.name, c)
+		}
+	}
+	h.d.Cfg.TT.Freshness.RefreshPerHour = 0
+	if !s.refreshDue(ctx, p1, &tkstaskv1.AccountScope{AccountSeenAt: ago(50), PageSeenAt: ago(50)}, map[string]int64{}) {
+		t.Error("no order set: every due check refreshes")
 	}
 }

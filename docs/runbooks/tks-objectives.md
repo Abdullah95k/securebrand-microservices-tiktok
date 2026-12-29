@@ -28,6 +28,8 @@ sum(increase(tks_checks_total{kind=~"check|walk",result=~"completed|partial",win
 
 - `tks_account_refresh_overdue` (the leader scheduler): active scheduled accounts whose last full read is older than `tt.freshness.account_refresh` (a day) plus a day.
 
+With more refreshes due than the exits' page loads carry, the accounts read longest ago go first (`tt.freshness.refresh_per_hour`, 200 in production; `refresh_waits` in a job's counters is a check that left its refresh to older ones, `profile_deferred` one whose exit could not load a page). 200 an hour carry a daily refresh of about 4,800 accounts.
+
 **`TksAccountRefreshOverdue`** (more than 0.5 % of active accounts):
 1. `SELECT a.username, a.profile_refreshed_at FROM tt.accounts a JOIN tt.account_schedule s USING (user_id) WHERE s.enabled AND a.status = 'active' ORDER BY a.profile_refreshed_at NULLS FIRST LIMIT 20;`
 2. The page is read by the account's first check after a day; if the list checks succeed but the pages do not, the page loads are refused or walled: look at `tks_tt_requests_total{query="profile_page"}` by class and the page-load gate.

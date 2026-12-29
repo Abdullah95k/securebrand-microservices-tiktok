@@ -2,6 +2,7 @@ package stage
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,7 +29,8 @@ func store(t *testing.T, h *harness, job string) {
 // checked once on its page: a post made private (10216) is published as
 // unavailable with the code and the exit's region; a code not known to mean
 // a post that is gone (10204, unconfirmed: T34) marks nothing; four missing
-// from one page is a reading problem; a private account's posts keep their
+// from one page is a reading problem, or, with check_crowded, settled one by
+// one until one is still public; a private account's posts keep their
 // status. A post once marked is not checked again, and one that comes back
 // is published as visible (docs/tiktok/discovery-plan.md §17).
 func TestPostsNoLongerPublic(t *testing.T) {
@@ -82,9 +84,24 @@ func TestPostsNoLongerPublic(t *testing.T) {
 		t.Fatalf("account a: counters %v", got)
 	}
 
+	got = walk(b, "walk-b0")
+	if got["vanish_reading_problem"] != 4 || len(unavailable("walk-b0")) != 0 || got["vanish_unavailable"] != 0 {
+		t.Fatalf("account b: counters %v, marks %v", got, unavailable("walk-b0"))
+	}
+	// With check_crowded each is settled by its own page.
+	h.d.Cfg.TT.Posts.Unavailable.CheckCrowded = true
 	got = walk(b, "walk-b")
-	if got["vanish_reading_problem"] != 4 || len(unavailable("walk-b")) != 0 || got["vanish_unavailable"] != 0 {
+	if got["vanish_reading_problem"] != 0 || len(unavailable("walk-b")) != 4 || got["vanish_unavailable"] != 4 {
 		t.Fatalf("account b: counters %v, marks %v", got, unavailable("walk-b"))
+	}
+	// Many left out by the list though still public: a reading problem, seen
+	// at the first page; nothing is marked.
+	store(t, h, "walk-b")
+	w.Advance(time.Hour)
+	w.Mutate(func() { b.Posts = slices.Delete(b.Posts, 16, 20) })
+	got = walk(b, "walk-b2")
+	if got["vanish_visible"] != 1 || got["vanish_reading_problem"] != 3 || len(unavailable("walk-b2")) != 0 {
+		t.Fatalf("account b, posts left out: counters %v, marks %v", got, unavailable("walk-b2"))
 	}
 
 	got = walk(c, "walk-c")

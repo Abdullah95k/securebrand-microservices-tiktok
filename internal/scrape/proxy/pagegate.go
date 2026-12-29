@@ -164,17 +164,26 @@ func (p *Pool) PageGateState() map[string]ExitState {
 
 // RestorePageGate installs pacing saved by PageGateState on the exits still
 // configured, keeping whichever wait ends later. Waits longer than the
-// current config allows (it changed) are cut to it.
+// current config allows (it changed) are cut to it. A wait saved under a
+// name several exits shared holds for each of them.
 func (p *Pool) RestorePageGate(m map[string]ExitState) {
 	g := p.pages
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now, maxPause := g.now(), max(g.cfg.MaxBackoff, g.cfg.Backoff)
-	for exit, s := range m {
-		e := g.exits[exit]
-		if e == nil {
-			continue
+	saved := map[string]ExitState{}
+	for exit := range g.exits {
+		for name, s := range m {
+			if name == exit || sharesName(exit, name) {
+				saved[exit] = s
+			}
+			if name == exit {
+				break
+			}
 		}
+	}
+	for exit, s := range saved {
+		e := g.exits[exit]
 		if lim := now.Add(g.cfg.Interval); s.Next.After(lim) {
 			s.Next = lim
 		}
