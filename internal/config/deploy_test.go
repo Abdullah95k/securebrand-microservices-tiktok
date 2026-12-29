@@ -204,10 +204,11 @@ func TestChartProductionConfigLoads(t *testing.T) {
 	// Entry checks load profile pages on the exits the monitoring checks'
 	// identities wait on (2026-11-13): fewer at once, the rest of the
 	// entry settings still the defaults.
-	// Discovered accounts are treated as the owner's (D-076) and admitted
-	// with no daily cap (D-008).
-	if d := c.TT.Discovery; d.QuietMoves || d.MaxNewPerDay != 0 {
-		t.Errorf("tt.discovery: quiet_moves %v, max_new_per_day %d, want false and 0", d.QuietMoves, d.MaxNewPerDay)
+	// Discovered accounts are treated as the owner's (D-076) and capped by
+	// what the exits carry (D-165; before: no cap, D-008).
+	if d := c.TT.Discovery; d.QuietMoves || d.MaxNewPerDay != 150 || d.MaxMonitored != 4200 || d.AdmitLowRelevance {
+		t.Errorf("tt.discovery: quiet_moves %v, max_new_per_day %d, max_monitored %d, admit_low_relevance %v, want false, 150, 4200 and false",
+			d.QuietMoves, d.MaxNewPerDay, d.MaxMonitored, d.AdmitLowRelevance)
 	}
 	// New accounts' first reads at 60 an hour (D-078).
 	if a := c.TT.Admission; a.PerHour != 60 {

@@ -250,6 +250,18 @@ func TestAdmitAndQuiet(t *testing.T) {
 	if err := accounts.Block(ctx, c.db, someone, "sec:"+secOf(13), 13, c.now); err != nil {
 		t.Fatal(err)
 	}
+	// As many accounts followed as fit: nobody is added.
+	var followed int
+	if err := c.db.QueryRow(ctx, `SELECT count(*) FROM account_schedule WHERE enabled`).Scan(&followed); err != nil {
+		t.Fatal(err)
+	}
+	c.exec(`INSERT INTO account_schedule (account_ref, interval_seconds, next_run_at) VALUES ('u:owners', 9900, now())`)
+	c.d.Cfg.TT.Discovery.MaxMonitored = followed + 1
+	if n, err := c.d.Admit(ctx, client, 10); err != nil || n != 0 {
+		t.Fatalf("at max_monitored: admitted %d, %v", n, err)
+	}
+	c.exec(`DELETE FROM account_schedule WHERE account_ref = 'u:owners'`)
+	c.d.Cfg.TT.Discovery.MaxMonitored = followed + 50
 	n, err := c.d.Admit(ctx, client, 10)
 	if err != nil || n != 2 {
 		t.Fatalf("admitted %d: %v", n, err)

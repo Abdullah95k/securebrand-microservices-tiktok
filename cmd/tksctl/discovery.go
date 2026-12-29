@@ -76,3 +76,21 @@ func readKeywordFile(path string) ([]discovery.SeedKeyword, error) {
 	}
 	return discovery.ParseSeed(b)
 }
+
+// discoveryStoredMentions hands discovery the people monitored accounts
+// named in posts stored while it was off. It prints counts only.
+func discoveryStoredMentions(ctx context.Context, cfg *config.Config, args []string) (any, error) {
+	fs := flag.NewFlagSet("discovery stored-mentions", flag.ExitOnError)
+	apply := fs.Bool("apply", false, "record them; without it they are only counted")
+	_ = fs.Parse(args)
+	if *apply && !cfg.TT.Discovery.SourceOn(discovery.SourceMention) {
+		// The leader would count and drop them.
+		return nil, errors.New("discovery stored-mentions: switch tt.discovery.enabled and its source mention on first")
+	}
+	db, err := ttstore.OpenConfig(ctx, cfg.Postgres, 2)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return discovery.MentionsFromStored(ctx, db, !*apply)
+}

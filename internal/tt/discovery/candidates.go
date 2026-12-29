@@ -603,6 +603,13 @@ func (d *Discoverer) Admit(ctx context.Context, client uuid.UUID, n int) (int, e
 		}
 		n = min(n, limit-today)
 	}
+	if limit := d.Cfg.TT.Discovery.MaxMonitored; limit > 0 {
+		var followed int
+		if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM account_schedule WHERE enabled`).Scan(&followed); err != nil {
+			return 0, err
+		}
+		n = min(n, limit-followed)
+	}
 	if n <= 0 {
 		return 0, nil
 	}

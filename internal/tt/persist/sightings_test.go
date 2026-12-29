@@ -6,6 +6,7 @@ import (
 	"time"
 
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
 )
 
@@ -156,5 +157,61 @@ func TestTopicCommenters(t *testing.T) {
 		if n := one[int64](t, w.DB, `SELECT count(*) FROM discovery_sightings WHERE `+q); n != want {
 			t.Errorf("%s: %d, want %d", q, n, want)
 		}
+	}
+}
+
+// Posts stored while discovery was off: their captions' mentions are
+// recorded later from the store, exactly as the persister records them, once,
+// and only for monitored accounts.
+func TestMentionsFromStored(t *testing.T) {
+	w := newWriter(t)
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	if _, err := ttstore.EnsurePartitions(ctx, w.DB, post(1, t0, 1, nil).CreatedAt.AsTime(), storeWindow); err != nil {
+		t.Fatal(err)
+	}
+	plain := post(3, t0, 1, nil)
+	plain.TextRanges = nil
+	first, second := post(1, t0, 1, nil), post(2, t0, 1, nil)
+	for _, p := range []*ttv1.Post{first, second} {
+		p.TextRanges[0].Person.SecUid = "MS4wSomeone" // as TikTok's captions name people
+	}
+	if err := w.Posts(ctx, []*ttv1.Post{first, second, plain}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dry bool) discovery.StoredMentions {
+		t.Helper()
+		r, err := discovery.MentionsFromStored(ctx, w.DB, dry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := run(false); r.People != 0 || r.Recorded != 0 {
+		t.Fatalf("an account not monitored: %+v", r)
+	}
+	if _, err := w.DB.Exec(ctx, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at) VALUES ('u:first', 7001, 3600, now())`); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(true); r.Accounts != 1 || r.People != 1 || r.ByTwo != 0 || r.Recorded != 0 {
+		t.Fatalf("dry run: %+v", r)
+	}
+	if r := run(false); r.Recorded != 2 {
+		t.Fatalf("applied: %+v, want one for each of the 2 posts", r)
+	}
+	if n := one[int64](t, w.DB, `SELECT count(*) FROM discovery_sightings WHERE how = 'mention' AND found_in = 'caption'
+		AND user_id = 8001 AND via_user_id = 7001 AND sec_uid = 'MS4wSomeone' AND username = 'someone' AND counted_at IS NULL`); n != 2 {
+		t.Fatalf("%d sightings as the persister writes them, want 2", n)
+	}
+	if r := run(false); r.People != 0 || r.Recorded != 0 {
+		t.Fatalf("again: %+v", r)
+	}
+	// The persister does not record what it finds stored already.
+	w.Sightings = func(string) bool { return true }
+	if err := w.Posts(ctx, []*ttv1.Post{post(1, t0.Add(time.Minute), 2, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if n := one[int64](t, w.DB, `SELECT count(*) FROM discovery_sightings`); n != 2 {
+		t.Fatalf("%d sightings after a re-read, want 2", n)
 	}
 }

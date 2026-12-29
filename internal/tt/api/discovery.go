@@ -422,7 +422,7 @@ func (s *Server) discoveryStats(w http.ResponseWriter, r *http.Request) {
 		sources[src] = d.SourceOn(src)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"days": daily, "counts": counts, "admission": queue, "enabled": d.Enabled,
-		"sources": sources, "max_new_per_day": d.MaxNewPerDay, "score_pass": d.Score.Pass})
+		"sources": sources, "max_new_per_day": d.MaxNewPerDay, "max_monitored": d.MaxMonitored, "score_pass": d.Score.Pass})
 }
 
 // listImports lists the caller's imports (every client's for an admin),

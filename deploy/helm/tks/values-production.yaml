@@ -204,12 +204,17 @@ config:
     # list once: tksctl discovery keywords seed.
     discovery:
       enabled: true
-      # No cap on admissions (owner D-008: no discovery caps in production);
-      # the paced admission queue (admission.per_hour) is the only brake.
-      max_new_per_day: 0
-      # Accounts the Iraq score did not pass are admitted too, after every
-      # qualified one, and crawled last (owner D-027).
-      admit_low_relevance: true
+      # Capped since the page loads of the 40 exits are known to be the
+      # limit (owner D-165, 2026-12-29; before: no caps, D-008): the best
+      # scored accounts first, 150 a day, until 4,200 are followed, the
+      # owner's included. About 175 profile refreshes an hour were measured
+      # beside the rest, so 4,200 accounts get theirs daily. Finding and
+      # scoring goes on past the cap.
+      max_new_per_day: 150
+      max_monitored: 4200
+      # Only accounts the Iraq score passes while places are scarce (owner
+      # D-165; before: also the others, last, D-027).
+      admit_low_relevance: false
       # The platform's keyword list (Secret keyword-list, mounted by
       # keywordList below) and analysis's keyword variants and candidate
       # scores (owner D-027).
@@ -243,8 +248,19 @@ config:
       # TikTok come in as the source "handoff". topic (owner D-027) reads
       # the comments of posts found by search or hashtag, once each, for
       # their commenters (tt.discovery.topics).
-      sources: {mention: true, reply: true, commenter: true, hashtag: true, sound: true, related: true, search: false, feed: false, repost: true,
-        xplat: true, handoff: true, topic: true}
+      # Since 2026-12-29 (D-165) in steps, so each source's yield is seen:
+      # first mention, reply and hashtag; then following and handoff. Left
+      # off: commenter, follower and topic (very many people, a weak
+      # signal), related and sound (drift away from Iraq from US exits),
+      # repost, xplat (the platform's call).
+      sources: {mention: true, reply: true, commenter: false, hashtag: true, sound: false, related: false, search: false, feed: false,
+        repost: false, following: false, follower: false, xplat: false, handoff: false, topic: false}
+      # Once a day and 3 pages are enough to find accounts (default 6 h, 5):
+      # up to about 1,000 signed calls a day for the 200 most used hashtags
+      # and the keyword list's.
+      hashtags:
+        every: 24h
+        max_pages: 3
       # One read at a time on the tablet (search and feed together).
       tier_max_running: {tablet_iq: 1}
       search:
