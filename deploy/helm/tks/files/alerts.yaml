@@ -342,9 +342,11 @@ groups:
             refused signed calls (TksSignedCallsRefused), walls and drift.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-deploy.md#key-signals
       - alert: TksDeletionChecksSkipped
+        # TikTok counts comments it does not show, so a steady share never
+        # passes: 38 % over a day with 3,226 accounts (2026-12-29).
         expr: |
           sum(rate(tks_deletion_checks_total{outcome=~"skipped_.*"}[6h]))
-            / clamp_min(sum(rate(tks_deletion_checks_total[6h])), 1e-9) > 0.25
+            / clamp_min(sum(rate(tks_deletion_checks_total[6h])), 1e-9) > 0.5
           and sum(increase(tks_deletion_checks_total[6h])) > 20
         for: 1h
         labels: {severity: warning}
