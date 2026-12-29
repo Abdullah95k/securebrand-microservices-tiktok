@@ -181,3 +181,37 @@ func TestMassRemovalIsOneMoment(t *testing.T) {
 		t.Fatalf("%d posts marked at %d moments, %d with their counts: want 12, 1 and counts kept", posts, moments, kept)
 	}
 }
+
+// A quiet account: its list pages cover a week and hold a post or none, so
+// with min_page_posts 14 its removed posts are never missed. With 0 every
+// page is compared: a post gone from a week, a whole week gone, and the
+// oldest post of all; the posts still listed are not asked for.
+func TestQuietAccountsRemovedPosts(t *testing.T) {
+	h := newHarness(t, tttest.Options{Faults: fakett.Faults{ListWindow: 7 * day}})
+	w := h.env.World
+	acc := w.AddAccount("quiet.poster", "", 12, 12*time.Hour, 5*day)
+	cfg := &h.d.Cfg.TT.Posts.Unavailable
+	run := func(job string, mode commonv1.CrawlMode) map[string]int64 {
+		t.Helper()
+		st := h.check(job, mode, task.ScopeFromRef("u:"+acc.Username))
+		if st.Counters["tasks_failed"] != 0 {
+			t.Fatalf("%s: %v", job, st.Counters)
+		}
+		store(t, h, job)
+		return st.Counters
+	}
+	run("first", commonv1.CrawlMode_CRAWL_MODE_FULL)
+	w.Advance(time.Hour)
+	for _, p := range []*fakett.Post{acc.Posts[2], acc.Posts[5], acc.Posts[6], acc.Posts[11]} {
+		w.HidePost(p, 10216)
+	}
+	if got := run("guarded", commonv1.CrawlMode_CRAWL_MODE_FULL); got["vanish_unavailable"] != 0 {
+		t.Fatalf("short pages compared with the guard on: %v", got)
+	}
+	cfg.MinPagePosts, cfg.CheckCrowded = 0, true
+	w.Advance(time.Hour)
+	got := run("walk", commonv1.CrawlMode_CRAWL_MODE_FULL)
+	if got["vanish_unavailable"] != 4 || got["vanish_visible"] != 0 {
+		t.Fatalf("counters %v, want the 4 removed posts marked and no other asked for", got)
+	}
+}

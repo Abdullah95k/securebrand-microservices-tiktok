@@ -32,8 +32,9 @@ import (
 // reader cannot tell a deletion from a post made private or removed, so a
 // post is never "deleted", and nothing is (D8).
 //
-// Guards: a short or empty page marks nothing (tt.posts.unavailable.
-// min_page_posts); more candidates on one page than max_per_page is a
+// Guards: a page with fewer than tt.posts.unavailable.min_page_posts marks
+// nothing (0, in production: every page is compared, since an account that
+// posts less than that in the week a page covers was never checked); more candidates on one page than max_per_page is a
 // reading problem, and none is checked (with check_crowded, on in production
 // since the owner's D-168, they are, on other free exits too, until one is
 // still public: an account can remove many posts at once); an account that is private, banned
@@ -69,6 +70,10 @@ type vanish struct {
 	until time.Time
 }
 
+// publicWait is how many times longer than tt.posts.unavailable.
+// ask_again_after a post the list hides but its page still shows waits.
+const publicWait = 7
+
 // crowdedFor is how long one segment reads the pages of an account that
 // removed many posts.
 const crowdedFor = 45 * time.Second
@@ -90,12 +95,21 @@ func vanishResult(c map[string]int64, result string, n int) {
 	c["vanish_"+result] += int64(n)
 }
 
-// vanished compares a list page asked with cursor (ms) with the account's
+// span is the time a list page stands for, in ms: from the next page's
+// cursor to its own. A page covers about a week before its cursor; one
+// without older posts moves the walk back a week, and those days count as
+// covered too. last: the list ended here, so nothing older is listed.
+type span struct {
+	from, to int64
+	last     bool
+}
+
+// vanished compares a list page with the account's
 // stored posts in the span it covers, and checks the candidates. Only a
 // failure to read the store is returned; a post page that fails marks
 // nothing.
 func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity,
-	v *vanish, res parse.PostListResult, cursor int64, edgeIDs []int64, c map[string]int64) error {
+	v *vanish, res parse.PostListResult, sp span, edgeIDs []int64, c map[string]int64) error {
 	d := s.D
 	cfg := d.Cfg.TT.Posts.Unavailable
 	for _, pb := range res.Posts {
@@ -107,15 +121,12 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 	if !cfg.Enabled || d.DB == nil || sc.UserId == 0 || len(res.Posts) < cfg.MinPagePosts {
 		return nil
 	}
-	oldest := int64(0)
-	for _, pb := range res.Posts {
-		if u := pb.Post.CreatedAt.AsTime().Unix(); oldest == 0 || u < oldest {
-			oldest = u
-		}
-	}
 	// Strictly inside the span: posts at the oldest post's second may be on
 	// the next page, and those at the cursor's second on the one before.
-	lo, hi := time.Unix(oldest, 0), time.Unix(cursor/1000, 0)
+	lo, hi := time.Unix(sp.from/1000, 0), time.Unix(sp.to/1000, 0)
+	if sp.last && cfg.MinPagePosts == 0 {
+		lo = time.Unix(0, 0)
+	}
 	if !lo.Before(hi) {
 		return nil
 	}
@@ -178,7 +189,11 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 		if k.Since.IsZero() {
 			k.Since = d.now()
 		}
-		if !k.Asked.IsZero() && d.now().Sub(k.Asked) < cfg.AskAgainAfter {
+		wait := cfg.AskAgainAfter
+		if k.Public {
+			wait *= publicWait
+		}
+		if !k.Asked.IsZero() && d.now().Sub(k.Asked) < wait {
 			if crowded && k.Public {
 				public(len(cands) - i)
 				return nil
@@ -213,6 +228,9 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 		if crowded && result == VanishVisible {
 			public(len(ask) - i - 1)
 			return nil
+		}
+		if result == VanishAccount {
+			v.stopped = true // the account's posts keep their status
 		}
 	}
 	return nil

@@ -273,6 +273,8 @@ tt:
       # A page with fewer posts marks nothing: the creator list serves 15,
       # one account 14 throughout (C2), and a short page may be TikTok's
       # time window (C3 §4).
+      # 0: every page is compared, empty ones too (a post is still marked
+      # only by its own page).
       min_page_posts: 14
       # More candidates than this on one page is a reading problem.
       max_per_page: 3
