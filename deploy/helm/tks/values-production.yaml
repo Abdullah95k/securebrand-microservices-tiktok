@@ -132,6 +132,9 @@ config:
         # Every list page is compared: one covers about a week, and most
         # accounts post less than the default 14 in it, so theirs never were.
         min_page_posts: 0
+        # Of the 240 page loads an hour, the daily refreshes and new
+        # accounts come first (2026-12-29: without a cap these took 66).
+        per_hour: 30
     # Media files for the analysis service (owner, 2026-11-10): downloaded
     # from TikTok's CDN over the downloader's own egress, and deleted by its
     # sweeper once sb-analysis acknowledged them, or 72 h after storing

@@ -55,6 +55,9 @@ const (
 	VanishError          = "error"
 	// VanishRegion: the post is locked for viewers from the exit's country.
 	VanishRegion = "region_locked"
+	// VanishNoAnswer: the page loaded, with neither the post nor a code (a
+	// photo post's page is such a shell: T19).
+	VanishNoAnswer = "no_answer"
 	// VanishAsked: its page was read lately and did not settle it.
 	VanishAsked = "asked_lately"
 )
@@ -206,24 +209,40 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 		ask = append(ask, k)
 	}
 	asked := 0
+	putOff := func(rest int) {
+		vanishResult(c, VanishDeferred, rest)
+		if crowded && asked > 0 {
+			// Some were settled and more are left: the walk does not
+			// count, so the account's next check walks again.
+			c["vanish_left"] += int64(rest)
+		}
+	}
 	for i, k := range ask {
 		if v.stopped || v.checks >= most || sc.Username == "" || (crowded && time.Now().After(v.until)) {
-			vanishResult(c, VanishDeferred, len(ask)-i)
-			if crowded && asked > 0 {
-				// Some were settled and more are left: the walk does not
-				// count, so the account's next check walks again.
-				c["vanish_left"] += int64(len(ask) - i)
-			}
+			putOff(len(ask) - i)
 			return nil
+		}
+		var giveBack func()
+		if cfg.PerHour > 0 {
+			ok, back, err := d.Ckpt.TakeMissingCheck(ctx, cfg.PerHour, time.Now())
+			if err != nil || !ok {
+				v.stopped = true
+				putOff(len(ask) - i)
+				return nil
+			}
+			giveBack = back
 		}
 		v.checks++
 		result := s.confirm(ctx, b, t, sc, id, v, k, c)
+		if result == VanishDeferred && giveBack != nil {
+			giveBack()
+		}
 		vanishResult(c, result, 1)
 		switch result {
 		case VanishUnavailable:
 			asked++
 			_ = d.Ckpt.DropMissing(ctx, sc.UserId, k.postID)
-		case VanishVisible, VanishUnknownCode, VanishAccount:
+		case VanishVisible, VanishUnknownCode, VanishAccount, VanishNoAnswer:
 			asked++
 			_ = d.Ckpt.SetMissing(ctx, sc.UserId, k.postID, checkpoint.Missing{Since: k.Since, Asked: d.now(), Public: result == VanishVisible})
 		}
@@ -345,6 +364,7 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 			"code", strconv.FormatInt(code, 10))
 		return VanishUnknownCode
 	default:
-		return VanishError // a page without the post or a code (a shell: T1)
+		slog.Info("account: a missing post's page holds neither the post nor a code", "photo", k.photo)
+		return VanishNoAnswer
 	}
 }
