@@ -333,7 +333,7 @@ func TestSecUidOnlyFirstRead(t *testing.T) {
 	}
 	tk := task.NewAccount("none", tkstaskv1.Lane_LANE_P2, commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("sec:"+acc.SecUID),
 		task.DefaultLimits(h.d.Cfg.Limits, h.d.Cfg.TT, true))
-	out, stop := (&AccountStage{D: h.d}).profile(context.Background(), tk, tk.GetAccount(), id, map[string]int64{})
+	out, stop := (&AccountStage{D: h.d}).profile(context.Background(), tk, tk.GetAccount(), id, true, map[string]int64{})
 	h.d.Pool.Release(id)
 	if !stop || out.Result != Retry {
 		t.Fatalf("without a known page: %+v, want a retry", out)

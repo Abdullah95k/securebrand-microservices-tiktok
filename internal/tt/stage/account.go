@@ -97,7 +97,8 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	if sc == nil {
 		return Outcome{Result: Fail, Reason: "account task without account scope"}
 	}
-	id, err := s.listIdentity(ctx, t, sc)
+	refresh := s.refreshDue(ctx, t, sc, c)
+	id, err := s.listIdentity(ctx, t, refresh)
 	if err != nil {
 		return noIdentity(t, err, c)
 	}
@@ -120,7 +121,7 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	// due, when the list's key (secUid) is not known yet, or to bootstrap an
 	// identity without page values.
 	if t.Seq == 0 && st.Cursor == "" && st.Pages == 0 {
-		if out, stop := s.profile(ctx, t, sc, id, c); stop {
+		if out, stop := s.profile(ctx, t, sc, id, refresh, c); stop {
 			return out
 		}
 	} else if !id.Bootstrapped() {
@@ -260,15 +261,44 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	return Outcome{Result: Continue, Next: next, Counters: c}
 }
 
+// refreshDue reports whether the check, at its stream's start, reads the
+// account's profile page: it is due, and not behind more accounts read
+// longer ago than the exits' page loads carry until its next check
+// (tt.freshness.refresh_per_hour). Without that order a free exit went to
+// whichever check came next, and some accounts waited for days
+// (2026-12-29). An account never read, or asked for on demand, never waits.
+func (s *AccountStage) refreshDue(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, c map[string]int64) bool {
+	d := s.D
+	f := d.Cfg.TT.Freshness
+	if t.Seq != 0 || t.Cursor != "" || (!d.due(sc.AccountSeenAt, f.AccountRefresh) && !d.due(sc.PageSeenAt, f.PageRefresh)) {
+		return false
+	}
+	room := int64(float64(f.RefreshPerHour) * f.ListInterval.Hours())
+	if room <= 0 || d.DB == nil || t.Lane == tkstaskv1.Lane_LANE_P0 || sc.AccountSeenAt == nil || sc.PageSeenAt == nil {
+		return true
+	}
+	var older int64
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM account_schedule s JOIN accounts a ON a.user_id = s.user_id
+		WHERE s.enabled AND s.admitted_at IS NOT NULL AND a.status = 'active'
+		  AND coalesce(a.profile_refreshed_at, a.first_seen_at) < $1 LIMIT $2) o`, sc.AccountSeenAt.AsTime(), room).Scan(&older); err != nil {
+		slog.Warn("account: refresh order", "err", err)
+		return true
+	}
+	if older >= room {
+		c["refresh_waits"]++
+		return false
+	}
+	return true
+}
+
 // listIdentity acquires the walk's identity. When the account's profile page
 // is due, one whose exit can load a page now: the pool hands out the one
 // released last, whose exit mostly paces its page loads, so the refresh was
 // put off check after check (2026-12-29: overdue with page loads to spare).
 // With no such exit free, any identity: only the refresh waits.
-func (s *AccountStage) listIdentity(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope) (*session.Identity, error) {
+func (s *AccountStage) listIdentity(ctx context.Context, t *tkstaskv1.Task, refresh bool) (*session.Identity, error) {
 	d := s.D
-	f := d.Cfg.TT.Freshness
-	if t.Seq == 0 && t.Cursor == "" && (d.due(sc.AccountSeenAt, f.AccountRefresh) || d.due(sc.PageSeenAt, f.PageRefresh)) {
+	if refresh {
 		id, err := d.Pool.TryAcquireForPageLoad(ctx, d.tierFor("list", t.Stalls))
 		if err == nil || ctx.Err() != nil {
 			return id, err
@@ -325,10 +355,8 @@ func (d *Deps) due(seen *timestamppb.Timestamp, every time.Duration) bool {
 
 // profile reads the profile page when the stream starts and it is needed,
 // and emits the account it holds. stop ends the task with out.
-func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity, c map[string]int64) (Outcome, bool) {
+func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity, due bool, c map[string]int64) (Outcome, bool) {
 	d := s.D
-	f := d.Cfg.TT.Freshness
-	due := d.due(sc.AccountSeenAt, f.AccountRefresh) || d.due(sc.PageSeenAt, f.PageRefresh)
 	if !due && sc.SecUid != "" && id.Bootstrapped() {
 		return Outcome{}, false
 	}

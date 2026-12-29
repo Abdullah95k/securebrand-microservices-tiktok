@@ -32,7 +32,8 @@ import (
 //
 // Guards: a short or empty page marks nothing (tt.posts.unavailable.
 // min_page_posts); more candidates on one page than max_per_page is a
-// reading problem, and none is checked; an account that is private, banned
+// reading problem, and none is checked (with check_crowded they are, until
+// one is still public); an account that is private, banned
 // or gone ends the check before any page is compared, so its posts keep
 // their status; a check reads at most max_checks post pages. Only visible
 // posts are candidates, so an unavailable post is not read again, until a
@@ -128,7 +129,8 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 	if len(cands) == 0 {
 		return nil
 	}
-	if len(cands) > cfg.MaxPerPage {
+	crowded := len(cands) > cfg.MaxPerPage
+	if crowded && !cfg.CheckCrowded {
 		slog.Warn("account: many stored posts missing from one list page; treated as a reading problem",
 			"user_id", sc.UserId, "missing", len(cands), "page_posts", len(res.Posts))
 		vanishResult(c, VanishReadingProblem, len(cands))
@@ -140,7 +142,15 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 			return nil
 		}
 		v.checks++
-		vanishResult(c, s.confirm(ctx, b, t, sc, id, v, k, c), 1)
+		result := s.confirm(ctx, b, t, sc, id, v, k, c)
+		vanishResult(c, result, 1)
+		if crowded && result == VanishVisible {
+			// Still public: the list left it out, and probably the others.
+			slog.Warn("account: a list page left out many stored posts, one still public; treated as a reading problem",
+				"user_id", sc.UserId, "missing", len(cands), "page_posts", len(res.Posts))
+			vanishResult(c, VanishReadingProblem, len(cands)-i-1)
+			return nil
+		}
 	}
 	return nil
 }
