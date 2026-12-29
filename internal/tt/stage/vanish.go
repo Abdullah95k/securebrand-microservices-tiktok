@@ -53,6 +53,8 @@ const (
 	VanishReadingProblem = "reading_problem"
 	VanishDeferred       = "deferred"
 	VanishError          = "error"
+	// VanishRegion: the post is locked for viewers from the exit's country.
+	VanishRegion = "region_locked"
 	// VanishAsked: its page was read lately and did not settle it.
 	VanishAsked = "asked_lately"
 )
@@ -225,6 +227,12 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 			asked++
 			_ = d.Ckpt.SetMissing(ctx, sc.UserId, k.postID, checkpoint.Missing{Since: k.Since, Asked: d.now(), Public: result == VanishVisible})
 		}
+		if result == VanishRegion {
+			// Known to be there: asked for as seldom as one still public,
+			// but no sign that the list hides posts.
+			asked++
+			_ = d.Ckpt.SetMissing(ctx, sc.UserId, k.postID, checkpoint.Missing{Since: k.Since, Asked: d.now().Add((publicWait - 1) * cfg.AskAgainAfter)})
+		}
 		if crowded && result == VanishVisible {
 			public(len(ask) - i - 1)
 			return nil
@@ -328,10 +336,11 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 		return VanishUnavailable
 	case code != 0 && slices.Contains(cfg.AccountCodes, code):
 		return VanishAccount
+	case code != 0 && slices.Contains(cfg.RegionCodes, code):
+		return VanishRegion
 	case code != 0:
-		// Not known to mean a post that is gone (10204 is unconfirmed:
-		// T34): nothing is marked, and the code goes on the owner's next
-		// probe list.
+		// Not known to mean a post that is gone (T34): nothing is marked,
+		// and the code goes on the owner's next probe list.
 		slog.Info("account: post page answered a statusCode not known to mean a post that is not public",
 			"code", strconv.FormatInt(code, 10))
 		return VanishUnknownCode

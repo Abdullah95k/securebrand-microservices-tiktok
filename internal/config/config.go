@@ -985,6 +985,9 @@ type PostsUnavailable struct {
 	// AccountCodes mean the account, not the post, is unavailable: its
 	// posts keep their status.
 	AccountCodes []int64 `koanf:"account_codes"`
+	// RegionCodes mean the post is there but not for viewers from the
+	// exit's country: it keeps its status (region_locked).
+	RegionCodes []int64 `koanf:"region_codes"`
 }
 
 // Detect replaces parts of the platform's built-in detect rules

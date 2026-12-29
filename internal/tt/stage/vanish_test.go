@@ -29,7 +29,8 @@ func store(t *testing.T, h *harness, job string) {
 // A stored post a full list page covering its date no longer returns is
 // checked once on its page: a post made private (10216) is published as
 // unavailable with the code and the exit's region; a code not known to mean
-// a post that is gone (10204, unconfirmed: T34) marks nothing; four missing
+// a post that is gone marks nothing (T34), nor does a lock for the exit's
+// country; four missing
 // from one page is a reading problem, or, with check_crowded, settled one by
 // one until one is still public; a private account's posts keep their
 // status. A post once marked is not checked again, and one that comes back
@@ -48,9 +49,10 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	}
 
 	w.Advance(time.Hour) // the marks come after the reads
-	hidden, deleted := a.Posts[20], a.Posts[35]
+	hidden, unknown, locked := a.Posts[20], a.Posts[35], a.Posts[5]
 	w.HidePost(hidden, 10216)
-	w.DeletePost(deleted)
+	w.HidePost(unknown, 10299)
+	w.HidePost(locked, 10231)
 	for _, p := range append([]*fakett.Post(nil), b.Posts[16:20]...) {
 		w.HidePost(p, 10216)
 	}
@@ -81,7 +83,7 @@ func TestPostsNoLongerPublic(t *testing.T) {
 		p.UserId != a.UID || !p.CreatedAt.AsTime().Equal(hidden.Created) || p.Caption != "" {
 		t.Fatalf("account a: marks %v", marks)
 	}
-	if got["vanish_unavailable"] != 1 || got["vanish_unknown_code"] != 1 {
+	if got["vanish_unavailable"] != 1 || got["vanish_unknown_code"] != 1 || got["vanish_region_locked"] != 1 {
 		t.Fatalf("account a: counters %v", got)
 	}
 
@@ -115,15 +117,15 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	}
 
 	// Stored as unavailable: the next walk does not read its page again. The
-	// deleted post, still visible in the store, is asked for again, but not
-	// within ask_again_after.
+	// two not settled, still visible in the store, are asked for again, but
+	// not within ask_again_after (the locked one: seven times that).
 	store(t, h, "walk-a")
 	got = walk(a, "walk-a2")
-	if got["vanish_unavailable"] != 0 || got["vanish_unknown_code"] != 0 || got["vanish_asked_lately"] != 1 || len(unavailable("walk-a2")) != 0 {
+	if got["vanish_unavailable"] != 0 || got["vanish_unknown_code"] != 0 || got["vanish_asked_lately"] != 2 || len(unavailable("walk-a2")) != 0 {
 		t.Fatalf("account a, second walk: counters %v", got)
 	}
 	w.Advance(21 * time.Hour)
-	if got = walk(a, "walk-a2b"); got["vanish_unknown_code"] != 1 {
+	if got = walk(a, "walk-a2b"); got["vanish_unknown_code"] != 1 || got["vanish_region_locked"] != 0 {
 		t.Fatalf("account a, a day later: counters %v", got)
 	}
 
@@ -163,7 +165,7 @@ func TestMassRemovalIsOneMoment(t *testing.T) {
 	run("first", commonv1.CrawlMode_CRAWL_MODE_FULL)
 	w.Advance(time.Hour)
 	for _, p := range append([]*fakett.Post(nil), b.Posts[16:28]...) {
-		w.HidePost(p, 10216)
+		w.DeletePost(p)
 	}
 	for i, want := range []struct{ marked, left int64 }{{5, 7}, {5, 2}, {2, 0}} {
 		got := run("walk-"+strconv.Itoa(i), commonv1.CrawlMode_CRAWL_MODE_REFRESH)
