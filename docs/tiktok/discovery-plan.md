@@ -471,7 +471,7 @@ The owner approved this on 2026-11-04, and it was handed to the M8 build session
 
 **Guards:**
 - A short or empty list page marks nothing.
-- Many posts vanishing at once is treated as a reading problem.
+- Many posts vanishing at once is treated as a reading problem. **Changed by the owner on 2026-12-29 (D-168):** each of them is checked on its own page, since an account can delete many posts at once, and that must be noticed. Only when one of those pages still shows its post is it a reading problem, and the rest are left alone. All posts a walk misses carry that walk's moment as the start of their status.
 - An account that goes private or is banned keeps its posts as they were.
 
 **Afterwards:**

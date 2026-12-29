@@ -2,6 +2,7 @@ package stage
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -174,5 +175,46 @@ func TestOldestRefreshGoesFirst(t *testing.T) {
 	h.d.Cfg.TT.Freshness.RefreshPerHour = 0
 	if !s.refreshDue(ctx, p1, &tkstaskv1.AccountScope{AccountSeenAt: ago(50), PageSeenAt: ago(50)}, map[string]int64{}) {
 		t.Error("no order set: every due check refreshes")
+	}
+}
+
+// A missing post's page is read on another exit while the walk's own paces
+// its page loads; with none free it is put off.
+func TestMissingPostUsesAnotherExit(t *testing.T) {
+	env := tttest.New(t, tttest.Options{})
+	proxies, err := proxy.New(config.Proxy{
+		Tiers: []config.ProxyTier{{Name: "isp", Kind: "static_list",
+			Endpoints: []string{"http://203.0.113.10:8000", "http://198.51.100.10:8000"}}},
+		Routing:   map[string][]string{"default": {"isp"}},
+		PageLoads: config.PageLoads{Interval: time.Hour, Backoff: time.Hour, MaxBackoff: time.Hour},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpBytes, _ := configs.FS.ReadFile("fingerprints.yaml")
+	fps, err := session.LoadFingerprints(fpBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := session.NewPool(session.PoolConfig{BaseURL: env.HTTP.URL, Profile: "chrome_152", IdentityRPS: 100, IdentityBurst: 10,
+		MaxRequestsMin: 1000, MaxRequestsMax: 1001, MaxPerTier: 4, PacedWait: 5 * time.Second}, proxies, fps,
+		func(transport.Options) (transport.Doer, error) { return transport.NewStd(5 * time.Second), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader := *env.Loader
+	loader.Gate = proxies
+	s := &AccountStage{D: &Deps{Pool: pool, Proxies: proxies, Loader: &loader}}
+	ctx := context.Background()
+	acc := env.World.Accounts()[0]
+	id, err := pool.Acquire(ctx, "isp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []error{nil, nil, session.ErrPaced} {
+		pl, region, err := s.loadPost(ctx, &tkstaskv1.Task{}, id, postURL(id, acc.Username, acc.Posts[i].ID, false))
+		if !errors.Is(err, want) || (want == nil && (pl == nil || region == "")) {
+			t.Fatalf("page %d: %v %q %v, want %v", i, pl != nil, region, err, want)
+		}
 	}
 }
