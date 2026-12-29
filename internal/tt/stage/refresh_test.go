@@ -143,7 +143,7 @@ func TestOldestRefreshGoesFirst(t *testing.T) {
 			VALUES ($1, 'S' || $1::bigint, 'u' || $1::bigint, '\x01', 'active', $2)`, uid, ago(hours).AsTime()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.d.DB.Exec(ctx, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_due_at, admitted_at)
+		if _, err := h.d.DB.Exec(ctx, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, admitted_at)
 			VALUES ('id:' || $1::bigint, $1, 9900, now(), now())`, uid); err != nil {
 			t.Fatal(err)
 		}
