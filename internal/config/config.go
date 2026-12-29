@@ -469,6 +469,11 @@ type Discovery struct {
 	// MaxNewPerDay caps accounts discovery adds a day, for testing; 0 is no
 	// cap (the owner's decision for production: the budget paces them).
 	MaxNewPerDay int `koanf:"max_new_per_day"`
+	// MaxMonitored stops adding accounts once this many are followed, the
+	// owner's included (those waiting for admission count too): what the
+	// exits' page loads carry. Finding and checking goes on, so the best
+	// scored ones wait. 0: no cap.
+	MaxMonitored int `koanf:"max_monitored"`
 	// Topics reads the comments of topic posts (source topic).
 	Topics TopicReads `koanf:"topics"`
 	// KeywordsFile is the platform's keyword list (Secret keyword-list,
@@ -1528,8 +1533,8 @@ func (t TT) validate() []error {
 	if t.Discovery.CountBatch <= 0 {
 		errs = append(errs, errors.New("tt.discovery.count_batch must be positive"))
 	}
-	if t.Discovery.MaxNewPerDay < 0 || t.Discovery.Client == "" {
-		errs = append(errs, errors.New("tt.discovery: max_new_per_day >= 0 (0: no cap) and client set"))
+	if t.Discovery.MaxNewPerDay < 0 || t.Discovery.MaxMonitored < 0 || t.Discovery.Client == "" {
+		errs = append(errs, errors.New("tt.discovery: max_new_per_day and max_monitored >= 0 (0: no cap) and client set"))
 	}
 	if e := t.Discovery.Entry; e.ActiveFor <= 0 || e.RecheckAfter <= 0 || e.Batch <= 0 || e.MaxRunning <= 0 || e.MaxAttempts <= 0 ||
 		e.Posts <= 0 {

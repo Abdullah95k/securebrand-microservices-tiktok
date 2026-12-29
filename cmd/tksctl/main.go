@@ -40,6 +40,7 @@ commands:
   accounts import FILE --client NAME [--label L]... [--dry-run] [--disable-missing [--confirm] [--force]]
   accounts import --report BATCH --client NAME [--problems]
   discovery keywords seed | discovery keywords import --file F | discovery keywords list [--language L] [--group G]
+  discovery stored-mentions [--apply]           people named in posts stored while discovery was off
   dlq replay [--topic tks.task.dlq|tks.persist.dlq] [--reason R] [--max N] [--idle D]
   comments recheck [--min-comments 100] [--below 0.8] [--per-account 4] [--max 40] [--apply]   (counts only without --apply)
   report [--from "YYYY-MM-DD HH:MM"] [--to ...] [--hours 24] [--prometheus URL] [--check] [--json]   (Iraq time)
@@ -112,6 +113,8 @@ func main() {
 			usage()
 		}
 		out, err = discoveryKeywords(ctx, cfg, rest[0], rest[1:])
+	case "discovery stored-mentions":
+		out, err = discoveryStoredMentions(ctx, cfg, rest)
 	case "dlq replay":
 		out, err = dlqReplay(ctx, cfg, rest)
 	case "comments recheck":

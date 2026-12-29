@@ -649,7 +649,7 @@ paths:
       parameters:
         - {in: query, name: days, schema: {type: integer, minimum: 1, maximum: 31, default: 7}}
       responses:
-        "200": {description: '{days, counts, admission, enabled, sources, max_new_per_day, score_pass}'}
+        "200": {description: '{days, counts, admission, enabled, sources, max_new_per_day, max_monitored, score_pass}'}
         "400": {$ref: '#/components/responses/Problem'}
   /admin/operations:
     get:
