@@ -145,6 +145,30 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 	return nil
 }
 
+// emptyWindow is less than the time a list page covers (about a week before
+// its cursor), so a post in it should have been on the page.
+const emptyWindow = 6 * 24 * time.Hour
+
+// emptyPage counts a list page without a post, by whether the store holds
+// visible posts in the time it covers.
+func (s *AccountStage) emptyPage(ctx context.Context, userID, cursor int64) {
+	if s.D.DB == nil || userID == 0 {
+		return
+	}
+	hi := time.UnixMilli(cursor)
+	var posts bool
+	if err := s.D.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM posts WHERE user_id = $1 AND created_at > $2 AND created_at < $3
+		AND status = 'visible')`, userID, hi.Add(-emptyWindow), hi).Scan(&posts); err != nil {
+		slog.Debug("account: empty page", "err", err)
+		return
+	}
+	stored := "none"
+	if posts {
+		stored = "posts"
+	}
+	metrics.ListEmpties.WithLabelValues(stored).Inc()
+}
+
 // confirm reads a candidate's page and publishes what it shows.
 func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity,
 	v *vanish, k candidate, c map[string]int64) string {

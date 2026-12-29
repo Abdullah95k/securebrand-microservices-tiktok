@@ -342,9 +342,11 @@ groups:
             refused signed calls (TksSignedCallsRefused), walls and drift.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-deploy.md#key-signals
       - alert: TksDeletionChecksSkipped
+        # TikTok counts comments it does not show, so a steady share never
+        # passes: 38 % over a day with 3,226 accounts (2026-12-29).
         expr: |
           sum(rate(tks_deletion_checks_total{outcome=~"skipped_.*"}[6h]))
-            / clamp_min(sum(rate(tks_deletion_checks_total[6h])), 1e-9) > 0.25
+            / clamp_min(sum(rate(tks_deletion_checks_total[6h])), 1e-9) > 0.5
           and sum(increase(tks_deletion_checks_total[6h])) > 20
         for: 1h
         labels: {severity: warning}
@@ -702,7 +704,12 @@ groups:
             code means (T34) before adding it.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-posts.md#unknown-codes
       - alert: TksPostsVanishingAtOnce
-        expr: sum(increase(tks_post_vanish_total{result="reading_problem"}[6h])) > 50
+        # Some accounts remove many posts at once, and theirs are counted
+        # again on every walk, so the limit grows with the accounts.
+        expr: |
+          sum(increase(tks_post_vanish_total{result="reading_problem"}[6h])) > 50
+          and sum(increase(tks_post_vanish_total{result="reading_problem"}[6h]))
+            > 0.05 * (max(tks:leader:scheduled_accounts_active) or vector(0))
         for: 30m
         labels: {severity: warning}
         annotations:
@@ -713,6 +720,21 @@ groups:
             problem and marks nothing. Many at once suggests the creator list
             changed what it serves.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-posts.md#many-posts-missing-at-once
+      - alert: TksListHidesStoredPosts
+        # A page without posts is normal where the account posted nothing in
+        # the week it covers; not where visible posts are stored.
+        expr: |
+          sum(rate(tks_list_empty_pages_total{stored="posts"}[1h]))
+            / clamp_min(sum(rate(tks_parse_total{query="creator_list"}[1h])), 1e-9) > 0.1
+          and sum(increase(tks_list_empty_pages_total{stored="posts"}[1h])) > 20
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of post-list pages are empty although posts are stored for their dates"
+          description: >-
+            TikTok renamed the list's field or serves empty lists, so new
+            posts are probably missed too.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-posts.md#empty-post-lists
   # Capacity and the pods' limits (M16). Container metrics come from
   # cAdvisor and kube-state-metrics, selected by namespace tks (the
   # production platform's; change it here for another namespace). The

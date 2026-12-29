@@ -97,7 +97,7 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	if sc == nil {
 		return Outcome{Result: Fail, Reason: "account task without account scope"}
 	}
-	id, err := d.identity(ctx, "list", t.Stalls)
+	id, err := s.listIdentity(ctx, t, sc)
 	if err != nil {
 		return noIdentity(t, err, c)
 	}
@@ -203,6 +203,9 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		if stop {
 			return out
 		}
+		if len(res.Posts) == 0 {
+			s.emptyPage(ctx, sc.UserId, cursor)
+		}
 		if err := s.vanished(ctx, b, t, sc, id, v, res, cursor, edgeIDs, c); err != nil {
 			return retry(t, st.Cursor, "30s", err.Error(), c)
 		}
@@ -255,6 +258,23 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	next.Mode = w.mode
 	metrics.TaskYields.WithLabelValues("account").Inc()
 	return Outcome{Result: Continue, Next: next, Counters: c}
+}
+
+// listIdentity acquires the walk's identity. When the account's profile page
+// is due, one whose exit can load a page now: the pool hands out the one
+// released last, whose exit mostly paces its page loads, so the refresh was
+// put off check after check (2026-12-29: overdue with page loads to spare).
+// With no such exit free, any identity: only the refresh waits.
+func (s *AccountStage) listIdentity(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope) (*session.Identity, error) {
+	d := s.D
+	f := d.Cfg.TT.Freshness
+	if t.Seq == 0 && t.Cursor == "" && (d.due(sc.AccountSeenAt, f.AccountRefresh) || d.due(sc.PageSeenAt, f.PageRefresh)) {
+		id, err := d.Pool.TryAcquireForPageLoad(ctx, d.tierFor("list", t.Stalls))
+		if err == nil || ctx.Err() != nil {
+			return id, err
+		}
+	}
+	return d.identity(ctx, "list", t.Stalls)
 }
 
 func (s *AccountStage) pause() time.Duration {
