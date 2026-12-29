@@ -28,7 +28,14 @@ To turn it off: `TKS_TT__POSTS__UNAVAILABLE__ENABLED=false` on the crawler.
 
 ## Many posts missing at once
 
-`TksPostsVanishingAtOnce`: full list pages left out more stored posts than `max_per_page`, so tks marked none of them.
+`TksPostsVanishingAtOnce`: full list pages left out more stored posts than `max_per_page`, so tks marked none of them. The limit is 50 posts in 6 h, or 0.05 per active account if that is more: an account that removed many posts at once is counted again on each walk.
 1. Is the canary failing or promoting `creator_list` ([tks-canary.md](tks-canary.md))? Then the list changed: fix that first.
 2. Look at one account in the crawler's logs (`many stored posts missing from one list page`): if one account removed many posts at once, the posts are marked over its later walks only if fewer go missing per page; raise `max_per_page` for a while, or leave them visible.
 3. If many accounts show it, TikTok may be filtering the list for the exit's region (T30): compare with another tier.
+
+## Empty post lists
+
+`TksListHidesStoredPosts`: post-list pages come without a post although visible posts are stored for the week before their cursor. (Empty pages with nothing stored there are normal: the list covers about a week, and quiet accounts have empty weeks. `tks_list_empty_pages_total{stored="none"}` counts those, and `TksOptionalFieldDrift` does not.)
+1. Look at captured answers of `creator_list` (`tt.capture_raw: all` for a while). Posts under another name than `itemList`: add the path to `internal/tt/parse/posts.go`.
+2. Really empty: compare with another exit and tier, and look at the canary ([tks-canary.md](tks-canary.md)).
+3. When it is fixed, the next checks read back to the last post they know; nothing needs to be replayed for a gap within the walk's 30 days.

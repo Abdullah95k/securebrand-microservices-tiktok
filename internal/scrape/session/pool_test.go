@@ -564,6 +564,14 @@ func TestAcquireForPageLoadPicksAnExitThatCanLoad(t *testing.T) {
 	if d := time.Since(start); d < 200*time.Millisecond {
 		t.Fatalf("gave up after %s, want PacedWait", d)
 	}
+	// TryAcquireForPageLoad says so at once.
+	start = time.Now()
+	if _, err := pool.TryAcquireForPageLoad(ctx, "isp"); !errors.Is(err, proxy.ErrExitsPaced) {
+		t.Fatalf("%v, want ErrExitsPaced", err)
+	}
+	if d := time.Since(start); d > 100*time.Millisecond {
+		t.Fatalf("waited %s", d)
+	}
 	if pool.live["isp"] != 2 {
 		t.Fatalf("live %d", pool.live["isp"])
 	}
@@ -600,6 +608,10 @@ func TestAcquireForPageLoadAtTheCapGivesUp(t *testing.T) {
 	}
 	if d := time.Since(start); d < 200*time.Millisecond || d > 2*time.Second {
 		t.Fatalf("gave up after %s, want PacedWait", d)
+	}
+	start = time.Now()
+	if _, err := pool.TryAcquireForPageLoad(ctx, "isp"); !errors.Is(err, proxy.ErrExitsPaced) || time.Since(start) > 100*time.Millisecond {
+		t.Fatalf("%v after %s, want ErrExitsPaced at once", err, time.Since(start))
 	}
 }
 

@@ -82,7 +82,10 @@ func PostList(body []byte, o Options) (PostListResult, Report) {
 	}
 	res.Filtered = doc.Get("filter_reasons").Exists()
 	items := doc.Get("itemList")
-	if !items.Exists() {
+	if !items.Exists() && !firstOf(doc, "hasMore", "hasMorePrevious").Exists() {
+		// Without posts in its window (about a week before the cursor)
+		// TikTok leaves the list out but says whether older ones remain;
+		// the account stage checks those pages against the store.
 		rep.AddOptional("itemList")
 	}
 	seen := map[int64]bool{}

@@ -110,7 +110,7 @@ func (p *Pool) Base() *url.URL { return p.base }
 // than going round the retry topics, which under load turns into a hot loop
 // of millions of retries.
 func (p *Pool) Acquire(ctx context.Context, tier string) (*Identity, error) {
-	return p.acquire(ctx, tier, nil)
+	return p.acquire(ctx, tier, nil, true)
 }
 
 // AcquireForPageLoad is Acquire for a task whose first request is a page
@@ -122,14 +122,23 @@ func (p *Pool) Acquire(ctx context.Context, tier string) (*Identity, error) {
 // its page loads, give up, and on its retry get the same identity back
 // (the one released last is handed out first).
 func (p *Pool) AcquireForPageLoad(ctx context.Context, tier string) (*Identity, error) {
-	return p.acquire(ctx, tier, func(id *Identity) bool {
-		return id.holdsReservation() || p.proxies.CanLoadPage(id.Endpoint)
-	})
+	return p.acquire(ctx, tier, p.canLoadPage, true)
+}
+
+// TryAcquireForPageLoad is AcquireForPageLoad without the wait: with no
+// such identity free and no exit to start one on, it fails at once. For a
+// task that can do its other work on any identity.
+func (p *Pool) TryAcquireForPageLoad(ctx context.Context, tier string) (*Identity, error) {
+	return p.acquire(ctx, tier, p.canLoadPage, false)
+}
+
+func (p *Pool) canLoadPage(id *Identity) bool {
+	return id.holdsReservation() || p.proxies.CanLoadPage(id.Endpoint)
 }
 
 // acquire is Acquire, taking only idle identities usable accepts (nil:
-// any).
-func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) bool) (*Identity, error) {
+// any). Without wait it fails where it would wait.
+func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) bool, wait bool) (*Identity, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var waitUntil, createAt time.Time
@@ -173,7 +182,7 @@ func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) 
 			// identities at work; with every breaker open, a released one
 			// would be retired, so there is nothing to wait for.
 			waitable := errors.Is(err, proxy.ErrExitsPaced) || (errors.Is(err, proxy.ErrTierOpen) && p.proxies.Available(tier))
-			if !waitable || p.live[tier] == 0 {
+			if !wait || !waitable || p.live[tier] == 0 {
 				return nil, err // nothing to wait for
 			}
 			now := time.Now()
@@ -181,6 +190,9 @@ func (p *Pool) acquire(ctx context.Context, tier string, usable func(*Identity) 
 				waitUntil = now.Add(p.cfg.PacedWait)
 			}
 			createAt, pacedErr = now.Add(pacedCreateEvery), err
+		}
+		if !wait {
+			return nil, proxy.ErrExitsPaced
 		}
 		// At the cap, or no exit can start an identity: wait for a release
 		// (or a cooldown to end). A release may never suit a page load at

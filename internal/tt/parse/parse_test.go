@@ -78,8 +78,12 @@ func TestPostListRefusalsAndErrors(t *testing.T) {
 		t.Fatalf("an error status is returned, not drift: %+v %+v", rep, res)
 	}
 	res, rep = parse.PostList([]byte(`{"statusCode":0,"hasMorePrevious":true}`), parse.Options{})
-	if !rep.OK() || !res.HasMore || len(rep.Optional) != 1 {
+	if !rep.OK() || !res.HasMore || len(rep.Optional) != 0 {
 		t.Fatalf("a page without items is not drift (the list's window): %+v %+v", rep, res)
+	}
+	res, rep = parse.PostList([]byte(`{"statusCode":0}`), parse.Options{})
+	if !rep.OK() || res.HasMore || len(rep.Optional) != 1 {
+		t.Fatalf("a page that says neither is reported: %+v %+v", rep, res)
 	}
 }
 
