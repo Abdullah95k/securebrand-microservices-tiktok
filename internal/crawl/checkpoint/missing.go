@@ -109,3 +109,26 @@ func parseMissing(v string) (Missing, bool) {
 	}
 	return m, true
 }
+
+// missingBucket is the step the hourly cap on missing posts' pages is
+// counted in, so an hour's share is not used up at once.
+const missingBucket = 10 * time.Minute
+
+// TakeMissingCheck takes one of the fleet's perHour reads of missing posts'
+// pages. ok is false once this step's share is used; giveBack returns one
+// that went unused.
+func (s *Store) TakeMissingCheck(ctx context.Context, perHour int, now time.Time) (ok bool, giveBack func(), err error) {
+	k := redisx.KeyPrefix + "mc:" + strconv.FormatInt(now.UnixMilli()/missingBucket.Milliseconds(), 10)
+	pipe := s.r.TxPipeline()
+	n := pipe.Incr(ctx, k)
+	pipe.Expire(ctx, k, 2*missingBucket)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return false, nil, err
+	}
+	giveBack = func() { _ = s.r.Decr(ctx, k).Err() }
+	if n.Val() > int64(max(1, perHour*int(missingBucket/time.Minute)/60)) {
+		giveBack()
+		return false, nil, nil
+	}
+	return true, giveBack, nil
+}

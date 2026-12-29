@@ -217,3 +217,50 @@ func TestQuietAccountsRemovedPosts(t *testing.T) {
 		t.Fatalf("counters %v, want the 4 removed posts marked and no other asked for", got)
 	}
 }
+
+// The fleet's cap on missing posts' pages: the rest is put off, also for
+// other accounts, until the next step of the hour.
+func TestMissingPostChecksAreCapped(t *testing.T) {
+	h := newHarness(t, tttest.Options{})
+	ctx := context.Background()
+	at := time.Now()
+	take := func(at time.Time) (bool, func()) {
+		t.Helper()
+		ok, back, err := h.d.Ckpt.TakeMissingCheck(ctx, 12, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok, back
+	}
+	first, back := take(at)
+	second, _ := take(at)
+	third, _ := take(at)
+	if !first || !second || third {
+		t.Fatalf("12 an hour are 2 in 10 minutes: %v %v %v", first, second, third)
+	}
+	back()
+	if again, _ := take(at); !again {
+		t.Fatal("a check given back is not free")
+	}
+	if later, _ := take(at.Add(10 * time.Minute)); !later {
+		t.Fatal("the next 10 minutes have no share")
+	}
+
+	b := h.env.World.Accounts()[1]
+	cfg := &h.d.Cfg.TT.Posts.Unavailable
+	run := func(job string, mode commonv1.CrawlMode) map[string]int64 {
+		t.Helper()
+		st := h.check(job, mode, task.ScopeFromRef("u:"+b.Username))
+		store(t, h, job)
+		return st.Counters
+	}
+	run("first", commonv1.CrawlMode_CRAWL_MODE_FULL)
+	h.env.World.Advance(time.Hour)
+	for _, p := range append([]*fakett.Post(nil), b.Posts[16:20]...) {
+		h.env.World.DeletePost(p)
+	}
+	cfg.CheckCrowded, cfg.PerHour = true, 6 // one in 10 minutes, and 2 are used
+	if got := run("walk", commonv1.CrawlMode_CRAWL_MODE_REFRESH); got["vanish_unavailable"] != 0 || got["vanish_deferred"] != 4 {
+		t.Fatalf("over the cap: counters %v", got)
+	}
+}

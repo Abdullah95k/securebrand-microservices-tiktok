@@ -976,6 +976,10 @@ type PostsUnavailable struct {
 	// MaxChecksCrowded is MaxChecks for a page with more than MaxPerPage
 	// candidates (check_crowded): an account that removed many posts.
 	MaxChecksCrowded int `koanf:"max_checks_crowded"`
+	// PerHour caps the post pages read for missing posts across the fleet
+	// (0: no cap): they take the same page loads as the daily profile
+	// refreshes and new accounts' first reads.
+	PerHour int `koanf:"per_hour"`
 	// AskAgainAfter spaces the reads of one missing post's page that did
 	// not settle it (still public, or a code not known).
 	AskAgainAfter time.Duration `koanf:"ask_again_after"`
@@ -1586,8 +1590,8 @@ func (t TT) validate() []error {
 	if t.Comments.MaxPerPost < 0 {
 		errs = append(errs, errors.New("tt.comments.max_per_post must be >= 0 (0: no cap)"))
 	}
-	if u := t.Posts.Unavailable; u.Enabled && (u.MinPagePosts < 0 || u.MaxPerPage < 1 || u.MaxChecks < 1 || u.MaxChecksCrowded < 0 || u.AskAgainAfter < 0 || len(u.Codes) == 0) {
-		errs = append(errs, errors.New("tt.posts.unavailable: max_per_page and max_checks must be > 0, min_page_posts, max_checks_crowded and ask_again_after >= 0, and codes set"))
+	if u := t.Posts.Unavailable; u.Enabled && (u.MinPagePosts < 0 || u.MaxPerPage < 1 || u.MaxChecks < 1 || u.MaxChecksCrowded < 0 || u.PerHour < 0 || u.AskAgainAfter < 0 || len(u.Codes) == 0) {
+		errs = append(errs, errors.New("tt.posts.unavailable: max_per_page and max_checks must be > 0, min_page_posts, max_checks_crowded, per_hour and ask_again_after >= 0, and codes set"))
 	}
 	for _, d := range t.Media.CookieDomains {
 		if d == "" || strings.HasPrefix(d, ".") || strings.ContainsAny(d, "/:* ") || strings.ToLower(d) != d {

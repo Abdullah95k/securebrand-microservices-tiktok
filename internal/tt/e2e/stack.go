@@ -66,7 +66,8 @@ type Stack struct {
 	// SignerDown makes tks-signer unreachable (with Options.RemoteSigner):
 	// every connection to it is dropped.
 	SignerDown atomic.Bool
-	// SignerDropped counts the connections dropped while it was down.
+	// SignerDropped counts the calls to be signed that it dropped while down
+	// (not the outcome reports: a post list's comes before any comment call).
 	SignerDropped atomic.Int64
 	Tracker       *jobs.Tracker
 	// Requests counts the HTTP requests fakett answered.
@@ -262,7 +263,9 @@ func Start(t *testing.T, o Options) *Stack {
 		h := (&sign.Server{Signer: s.Signer, Proxies: proxies, Base: base}).Handler()
 		ss := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			if s.SignerDown.Load() {
-				s.SignerDropped.Add(1)
+				if r.URL.Path == sign.SignPath {
+					s.SignerDropped.Add(1)
+				}
 				if c, _, err := http.NewResponseController(rw).Hijack(); err == nil {
 					_ = c.Close()
 				}

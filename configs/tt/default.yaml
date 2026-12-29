@@ -289,8 +289,11 @@ tt:
       # (check_crowded). What is left over has the walk repeated at the
       # account's next check.
       max_checks_crowded: 60
-      # A missing post whose page did not settle it (still public, or a code
-      # not known) is asked for again after this at the earliest.
+      # Post pages read an hour for missing posts, all crawlers together;
+      # the rest wait for a later walk. 0: no cap.
+      per_hour: 0
+      # A missing post whose page did not settle it (still public, no answer,
+      # or a code not known) is asked for again after this at the earliest.
       ask_again_after: 20h
       # The post page's statusCode for a post that is not public: 10216, a
       # post made private (yt-dlp's; T6), and 10204, one deleted or removed
