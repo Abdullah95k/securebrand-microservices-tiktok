@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,7 +29,8 @@ func store(t *testing.T, h *harness, job string) {
 // A stored post a full list page covering its date no longer returns is
 // checked once on its page: a post made private (10216) is published as
 // unavailable with the code and the exit's region; a code not known to mean
-// a post that is gone (10204, unconfirmed: T34) marks nothing; four missing
+// a post that is gone marks nothing (T34), nor does a lock for the exit's
+// country; four missing
 // from one page is a reading problem, or, with check_crowded, settled one by
 // one until one is still public; a private account's posts keep their
 // status. A post once marked is not checked again, and one that comes back
@@ -47,9 +49,10 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	}
 
 	w.Advance(time.Hour) // the marks come after the reads
-	hidden, deleted := a.Posts[20], a.Posts[35]
+	hidden, unknown, locked := a.Posts[20], a.Posts[35], a.Posts[5]
 	w.HidePost(hidden, 10216)
-	w.DeletePost(deleted)
+	w.HidePost(unknown, 10299)
+	w.HidePost(locked, 10231)
 	for _, p := range append([]*fakett.Post(nil), b.Posts[16:20]...) {
 		w.HidePost(p, 10216)
 	}
@@ -80,7 +83,7 @@ func TestPostsNoLongerPublic(t *testing.T) {
 		p.UserId != a.UID || !p.CreatedAt.AsTime().Equal(hidden.Created) || p.Caption != "" {
 		t.Fatalf("account a: marks %v", marks)
 	}
-	if got["vanish_unavailable"] != 1 || got["vanish_unknown_code"] != 1 {
+	if got["vanish_unavailable"] != 1 || got["vanish_unknown_code"] != 1 || got["vanish_region_locked"] != 1 {
 		t.Fatalf("account a: counters %v", got)
 	}
 
@@ -103,18 +106,27 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	if got["vanish_visible"] != 1 || got["vanish_reading_problem"] != 3 || len(unavailable("walk-b2")) != 0 {
 		t.Fatalf("account b, posts left out: counters %v, marks %v", got, unavailable("walk-b2"))
 	}
+	// The next walk knows it and reads no page.
+	if got = walk(b, "walk-b3"); got["vanish_visible"] != 0 || got["vanish_reading_problem"] != 4 {
+		t.Fatalf("account b, posts left out, next walk: counters %v", got)
+	}
 
 	got = walk(c, "walk-c")
 	if got["accounts_private"] != 1 || len(unavailable("walk-c")) != 0 {
 		t.Fatalf("account c: counters %v", got)
 	}
 
-	// Stored as unavailable: the next walk does not read its page again
-	// (the deleted post, still visible in the store, is checked again).
+	// Stored as unavailable: the next walk does not read its page again. The
+	// two not settled, still visible in the store, are asked for again, but
+	// not within ask_again_after (the locked one: seven times that).
 	store(t, h, "walk-a")
 	got = walk(a, "walk-a2")
-	if got["vanish_unavailable"] != 0 || got["vanish_unknown_code"] != 1 || len(unavailable("walk-a2")) != 0 {
+	if got["vanish_unavailable"] != 0 || got["vanish_unknown_code"] != 0 || got["vanish_asked_lately"] != 2 || len(unavailable("walk-a2")) != 0 {
 		t.Fatalf("account a, second walk: counters %v", got)
+	}
+	w.Advance(21 * time.Hour)
+	if got = walk(a, "walk-a2b"); got["vanish_unknown_code"] != 1 || got["vanish_region_locked"] != 0 {
+		t.Fatalf("account a, a day later: counters %v", got)
 	}
 
 	// It comes back: listed, and stored as visible again.
@@ -128,5 +140,80 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	var status string
 	if err := h.d.DB.QueryRow(context.Background(), `SELECT status FROM posts WHERE post_id = $1`, hidden.ID).Scan(&status); err != nil || status != "visible" {
 		t.Fatalf("post back: stored %q (%v)", status, err)
+	}
+}
+
+// An account removes many posts at once: each is confirmed on its own page
+// over as many walks as the cap needs, the walks that leave some over say so
+// (so the next check walks again), and all carry the moment of the walk that
+// first missed them.
+func TestMassRemovalIsOneMoment(t *testing.T) {
+	h := newHarness(t, tttest.Options{})
+	w := h.env.World
+	b := w.Accounts()[1]
+	cfg := &h.d.Cfg.TT.Posts.Unavailable
+	cfg.CheckCrowded, cfg.MaxChecksCrowded = true, 5
+	run := func(job string, mode commonv1.CrawlMode) map[string]int64 {
+		t.Helper()
+		st := h.check(job, mode, task.ScopeFromRef("u:"+b.Username))
+		if st.Counters["tasks_failed"] != 0 {
+			t.Fatalf("%s: %v", job, st.Counters)
+		}
+		store(t, h, job)
+		return st.Counters
+	}
+	run("first", commonv1.CrawlMode_CRAWL_MODE_FULL)
+	w.Advance(time.Hour)
+	for _, p := range append([]*fakett.Post(nil), b.Posts[16:28]...) {
+		w.DeletePost(p)
+	}
+	for i, want := range []struct{ marked, left int64 }{{5, 7}, {5, 2}, {2, 0}} {
+		got := run("walk-"+strconv.Itoa(i), commonv1.CrawlMode_CRAWL_MODE_REFRESH)
+		if got["vanish_unavailable"] != want.marked || got["vanish_left"] != want.left {
+			t.Fatalf("walk %d: counters %v, want %+v", i, got, want)
+		}
+		w.Advance(3 * time.Hour)
+	}
+	var posts, moments, kept int
+	if err := h.d.DB.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT unavailable_since), count(*) FILTER (WHERE play_count > 0)
+		FROM posts WHERE user_id = $1 AND status = 'unavailable'`, b.UID).Scan(&posts, &moments, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 12 || moments != 1 || kept == 0 {
+		t.Fatalf("%d posts marked at %d moments, %d with their counts: want 12, 1 and counts kept", posts, moments, kept)
+	}
+}
+
+// A quiet account: its list pages cover a week and hold a post or none, so
+// with min_page_posts 14 its removed posts are never missed. With 0 every
+// page is compared: a post gone from a week, a whole week gone, and the
+// oldest post of all; the posts still listed are not asked for.
+func TestQuietAccountsRemovedPosts(t *testing.T) {
+	h := newHarness(t, tttest.Options{Faults: fakett.Faults{ListWindow: 7 * day}})
+	w := h.env.World
+	acc := w.AddAccount("quiet.poster", "", 12, 12*time.Hour, 5*day)
+	cfg := &h.d.Cfg.TT.Posts.Unavailable
+	run := func(job string, mode commonv1.CrawlMode) map[string]int64 {
+		t.Helper()
+		st := h.check(job, mode, task.ScopeFromRef("u:"+acc.Username))
+		if st.Counters["tasks_failed"] != 0 {
+			t.Fatalf("%s: %v", job, st.Counters)
+		}
+		store(t, h, job)
+		return st.Counters
+	}
+	run("first", commonv1.CrawlMode_CRAWL_MODE_FULL)
+	w.Advance(time.Hour)
+	for _, p := range []*fakett.Post{acc.Posts[2], acc.Posts[5], acc.Posts[6], acc.Posts[11]} {
+		w.HidePost(p, 10216)
+	}
+	if got := run("guarded", commonv1.CrawlMode_CRAWL_MODE_FULL); got["vanish_unavailable"] != 0 {
+		t.Fatalf("short pages compared with the guard on: %v", got)
+	}
+	cfg.MinPagePosts, cfg.CheckCrowded = 0, true
+	w.Advance(time.Hour)
+	got := run("walk", commonv1.CrawlMode_CRAWL_MODE_FULL)
+	if got["vanish_unavailable"] != 4 || got["vanish_visible"] != 0 {
+		t.Fatalf("counters %v, want the 4 removed posts marked and no other asked for", got)
 	}
 }

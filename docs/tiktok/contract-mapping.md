@@ -407,7 +407,7 @@ Two caveats:
 | `since` | the first read in that state | **right** |
 
 - tks never says "deleted" for a post: 10204 is what TikTok answers for a post its author deleted **and** for one TikTok removed. A logged-out reader can't tell them apart.
-- **Note 1:** tks marks only 10216 today. 10204 is counted but not yet marked (T34; C6 run 1 found 6 of 6 posts at 10204). Marking it is a one-line setting (`tt.posts.unavailable.codes`).
+- **Note 1:** tks marks 10216 and, since 2026-12-29 (owner D-168), 10204 (T34; C6 run 1 found 6 of 6 posts at 10204, production 56 of 75 answers). 10231 (locked by country) marks nothing.
 - **Note 2:** for **comments**, tks does say deleted (absent from a complete re-read) → `AVAILABILITY_DELETED`.
 
 **Q7. Media kinds:** **right.**

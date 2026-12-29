@@ -19,8 +19,8 @@ const refresh = commonv1.CrawlMode_CRAWL_MODE_REFRESH
 // post made private is found by a metrics walk, confirmed on its page and
 // stored as unavailable with its code and its content kept; the API lists
 // it under ?status=unavailable; when it comes back it is visible again, and
-// both changes stay in its history. A post deleted outright (its page's
-// 10204 is unconfirmed: T34) keeps its status.
+// both changes stay in its history. A post deleted outright (its page
+// answers 10204: T34, owner D-168) is marked the same way.
 func TestPostsNoLongerPublic(t *testing.T) {
 	s := Start(t, Options{Spec: fakett.Spec{Seed: 31, Accounts: 2, PostsPerAccount: 40, MaxComments: 6, MaxReplies: 2,
 		PostSpacing: 20 * time.Hour}})
@@ -56,32 +56,35 @@ func TestPostsNoLongerPublic(t *testing.T) {
 	w.HidePost(hidden, 10216)
 	w.DeletePost(deleted)
 	round(t, s, "walk", refresh, refs...)
-	// The deleted post is stored as it was, still visible (T34): the truth
-	// keeps it so for the comparison.
-	w.Mutate(func() { a.Hidden = append(a.Hidden, deleted) })
+	// The deleted post stays stored, with its content and TikTok's code.
+	w.Mutate(func() { deleted.Unavailable = 10204; a.Hidden = append(a.Hidden, deleted) })
 	sameStore(t, s, a, truth{})
 	sameStore(t, s, accs[1], truth{})
-	w.Mutate(func() { a.Hidden = a.Hidden[:len(a.Hidden)-1] })
-	gone := listed("unavailable")
-	if len(gone) != 1 || gone[0]["post_id"] != strconv.FormatInt(hidden.ID, 10) || gone[0]["status_code"] != float64(10216) ||
-		gone[0]["status_region"] != "IQ" || gone[0]["unavailable_since"] == nil || gone[0]["caption"] != hidden.Desc {
-		t.Fatalf("API, unavailable posts: %v", gone)
+	gone := map[string]map[string]any{}
+	for _, p := range listed("unavailable") {
+		gone[p["post_id"].(string)] = p
 	}
-	if n := len(listed("visible")); n != len(a.Posts)+1 { // the deleted one, still visible
-		t.Errorf("API: %d visible posts, want %d", n, len(a.Posts)+1)
+	for code, p := range map[float64]*fakett.Post{10216: hidden, 10204: deleted} {
+		g := gone[strconv.FormatInt(p.ID, 10)]
+		if len(gone) != 2 || g == nil || g["status_code"] != code || g["status_region"] != "IQ" || g["unavailable_since"] == nil || g["caption"] != p.Desc {
+			t.Fatalf("API, unavailable posts, code %v: %v", code, gone)
+		}
+	}
+	if n := len(listed("visible")); n != len(a.Posts) {
+		t.Errorf("API: %d visible posts, want %d", n, len(a.Posts))
 	}
 	api.want(400, "GET", "/accounts/id:"+strconv.FormatInt(a.UID, 10)+"/posts?status=deleted", nil, nil)
 
 	w.Advance(2 * time.Hour)
 	w.ShowPost(hidden)
 	round(t, s, "back", refresh, refs[0])
-	if gone := listed("unavailable"); len(gone) != 0 {
-		t.Fatalf("API: %d unavailable posts after it came back", len(gone))
+	if gone := listed("unavailable"); len(gone) != 1 {
+		t.Fatalf("API: %d unavailable posts after one of two came back", len(gone))
 	}
 	if n := count(t, s, `SELECT count(*) FROM post_status_changes WHERE post_id = $1`, hidden.ID); n != 2 {
 		t.Errorf("%d status changes kept, want 2 (unavailable, then visible)", n)
 	}
-	if n := count(t, s, `SELECT count(*) FROM post_status_changes WHERE post_id <> $1`, hidden.ID); n != 0 {
+	if n := count(t, s, `SELECT count(*) FROM post_status_changes WHERE post_id NOT IN ($1, $2)`, hidden.ID, deleted.ID); n != 0 {
 		t.Errorf("%d status changes of other posts", n)
 	}
 }

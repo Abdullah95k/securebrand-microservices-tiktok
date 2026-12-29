@@ -207,7 +207,8 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		if len(res.Posts) == 0 {
 			s.emptyPage(ctx, sc.UserId, cursor)
 		}
-		if err := s.vanished(ctx, b, t, sc, id, v, res, cursor, edgeIDs, c); err != nil {
+		next, more := ttclient.NextCreatorCursor(resp.Parts[0], cursor)
+		if err := s.vanished(ctx, b, t, sc, id, v, res, span{from: next, to: cursor, last: !more}, edgeIDs, c); err != nil {
 			return retry(t, st.Cursor, "30s", err.Error(), c)
 		}
 		if err := b.Wait(ctx); err != nil {
@@ -218,7 +219,6 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		}
 		st.Pages++
 
-		next, more := ttclient.NextCreatorCursor(resp.Parts[0], cursor)
 		if allAtCursor(res, cursor) {
 			st.Stuck++
 		} else {

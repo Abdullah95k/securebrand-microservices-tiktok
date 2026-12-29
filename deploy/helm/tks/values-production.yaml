@@ -123,6 +123,15 @@ config:
     # missing topic would retry its tasks until the topic is made.
     subtitles:
       include: false
+    # Posts that vanish together are checked one by one on their own pages
+    # (owner D-168, 2026-12-29; before, more than three on a list page were
+    # left alone), so an account's mass deletion is marked whole.
+    posts:
+      unavailable:
+        check_crowded: true
+        # Every list page is compared: one covers about a week, and most
+        # accounts post less than the default 14 in it, so theirs never were.
+        min_page_posts: 0
     # Media files for the analysis service (owner, 2026-11-10): downloaded
     # from TikTok's CDN over the downloader's own egress, and deleted by its
     # sweeper once sb-analysis acknowledged them, or 72 h after storing

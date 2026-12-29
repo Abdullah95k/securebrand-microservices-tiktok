@@ -100,7 +100,10 @@ var (
 	// says of the time they cover: none (no post there: a quiet account),
 	// posts (visible ones stored there: the list hides them).
 	ListEmpties = counterVec("list_empty_pages_total", "tks post-list pages without a post, by whether visible posts are stored in the week before their cursor (none, posts).", "stored")
-	PostVanish  = counterVec("post_vanish_total", "tks stored posts a list page covering their date did not return, by what the check made of them (unavailable, visible, account, unknown_code, reading_problem, deferred, error).", "result")
+	// PostDrops counts accounts whose number of videos fell enough to walk
+	// their year again (owner D-168).
+	PostDrops  = counter("account_post_drops_total", "tks accounts whose video count fell by many posts, so their list is walked again.")
+	PostVanish = counterVec("post_vanish_total", "tks stored posts a list page covering their date did not return, by what the check made of them (unavailable, visible, account, region_locked, unknown_code, reading_problem, deferred, asked_lately, error).", "result")
 	// tks's browser signer (internal/tt/sign; build brief D11).
 	SignerSigns     = counterVec("signer_signs_total", "Calls the browser signer signed, by query and result (ok, error, busy).", "query", "result")
 	SignerSeconds   = histVec("signer_sign_seconds", "Time to sign one call in a signer page.", prometheus.ExponentialBuckets(0.01, 2, 12), "query")

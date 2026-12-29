@@ -520,8 +520,13 @@ func checkKind(kind, mode string) string {
 
 // listRead reports whether the job read a post list to its end (the
 // account stage's stop counters): only then does it stand for a metrics
-// walk. A first read whose task failed ends partial with nothing read.
+// walk. A first read whose task failed ends partial with nothing read. Nor
+// does one that left posts of a mass removal unchecked (vanish_left): the
+// next check walks again.
 func listRead(c map[string]int64) bool {
+	if c["vanish_left"] > 0 {
+		return false
+	}
 	for _, stop := range []string{"first_post", "age", "watermark", "max_posts"} {
 		if c["lists_"+stop] > 0 {
 			return true

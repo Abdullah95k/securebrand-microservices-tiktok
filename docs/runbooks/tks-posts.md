@@ -7,13 +7,18 @@ tks marks a stored post **unavailable** when TikTok stops showing it to a logged
 1. **A candidate.** During any list walk (an incremental check, a metrics walk, a backfill), a full `creator` list page is compared with the account's stored visible posts dated between the page's oldest post and the cursor it was asked with. A stored post that no page of the walk returned is a candidate.
 2. **A confirmation.** The crawler reads the post's page once, by plain HTTP, on the walk's identity:
    - the page shows the post: it is refreshed from the page and stays visible (`result="visible"`);
-   - the page answers a code in `tt.posts.unavailable.codes` (10216, made private): the post is published as unavailable with the code and the exit's region (`unavailable`);
+   - the page answers a code in `tt.posts.unavailable.codes` (10216, made private; 10204, deleted or removed): the post is published as unavailable with the code and the exit's region (`unavailable`);
    - a code in `account_codes` (the account, not the post): nothing is marked (`account`);
+   - a code in `region_codes` (10231, locked for the exit's country as gallery-dl reads it): the post is still there, so nothing is marked (`region_locked`);
    - any other code: nothing is marked, and the code is logged (`unknown_code`).
-3. **Guards.** A page with fewer than `min_page_posts` posts marks nothing; more than `max_per_page` candidates on one page is a reading problem (`reading_problem`); a check reads at most `max_checks` post pages (`deferred`); a private, banned or gone account ends its check first, so its posts keep their status.
-4. **Afterwards.** An unavailable post's page is not read again. If a list returns it later, it is visible again; `post_status_changes` keeps every change.
+3. **Guards.** A page with fewer than `min_page_posts` posts marks nothing (0 in production: every page is compared, for the days from its cursor to the next page's); with more than `max_per_page` candidates on one page and `check_crowded` on (production, owner D-168) each is checked on its own page, up to `max_checks_crowded` a walk, until one is still public, which makes the page a reading problem (`reading_problem`); with it off none is checked. A walk that leaves some of them over doesn't count, so the account's next check walks again (`vanish_left` in the job's counters). Otherwise a check reads at most `max_checks` post pages (`deferred`). A page goes through another free exit while the walk's own paces its page loads. A post its page did not settle is asked for again after `ask_again_after` (`asked_lately`); a private, banned or gone account ends its check first, so its posts keep their status.
+4. **The date.** `unavailable_since`, and the shared event's `status.since`, is the walk that first missed the post, the same for all posts it missed: many deleted together share one moment. Text, counts, comments and media stay as they were.
+5. **Many removed at once.** When an account's video count falls by 10, or by a fifth and at least 3, its year is walked again at its next check (`tks_account_post_drops_total`; the scheduler looks every 10 minutes at the counts the reads stored).
+6. **Afterwards.** An unavailable post's page is not read again. If a list returns it later, it is visible again; `post_status_changes` keeps every change.
 
 A post the list leaves out but whose page still shows it (TikTok filtering the list for the viewer: T30) stays visible and is checked again by each walk over its date; `max_checks` bounds what that costs. A steady share of `result="visible"` is that, not an error.
+
+**10204 is not proof of a deletion.** TikTok answers it for a post its author deleted and for one it removed, and yt-dlp reads it as "your IP address is blocked from accessing this post" (gallery-dl: "not available"). A lock by country seems to have its own code (10231), and tks had read the post from the same exits before, so a 10204 is a post no longer visible to us. Say "no longer visible", never "deleted". A fall of the account's video count at the same time supports a deletion.
 
 Read it in the API: `GET /v1/accounts/{account}/posts?status=unavailable` (each with `unavailable_since`, `status_code`, `status_region`). Metrics: `tks_post_vanish_total{result}`, `tks_post_status_changes_total{status}`.
 
@@ -28,9 +33,9 @@ To turn it off: `TKS_TT__POSTS__UNAVAILABLE__ENABLED=false` on the crawler.
 
 ## Many posts missing at once
 
-`TksPostsVanishingAtOnce`: full list pages left out more stored posts than `max_per_page`, so tks marked none of them. The limit is 50 posts in 6 h, or 0.05 per active account if that is more: an account that removed many posts at once is counted again on each walk.
+`TksPostsVanishingAtOnce`: list pages left out many stored posts of which at least one is still public (with `check_crowded` off: any page with more than `max_per_page` missing), so tks marked none of the rest. The limit is 50 posts in 6 h, or 0.05 per active account if that is more.
 1. Is the canary failing or promoting `creator_list` ([tks-canary.md](tks-canary.md))? Then the list changed: fix that first.
-2. Look at one account in the crawler's logs (`many stored posts missing from one list page`): if one account removed many posts at once, the posts are marked over its later walks only if fewer go missing per page; raise `max_per_page` for a while, set `tt.posts.unavailable.check_crowded: true` (each missing post is checked on its own page, at most `max_checks` a check, until one is still public), or leave them visible.
+2. Look at the accounts in the crawler's logs (`a list page left out many stored posts, one still public`): the same few accounts on every walk are TikTok hiding their posts from this viewer.
 3. If many accounts show it, TikTok may be filtering the list for the exit's region (T30): compare with another tier.
 
 ## Empty post lists

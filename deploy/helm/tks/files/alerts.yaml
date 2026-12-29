@@ -715,10 +715,10 @@ groups:
         annotations:
           summary: "{{ $value }} stored posts missing from crowded list pages (6 h)"
           description: >-
-            Full list pages left out more stored posts than
-            tt.posts.unavailable.max_per_page, which tks treats as a reading
-            problem and marks nothing. Many at once suggests the creator list
-            changed what it serves.
+            List pages left out many stored posts that are still public, or
+            that check_crowded is not on to check, so tks marked none of
+            them. Many at once suggests the creator list changed what it
+            serves.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-posts.md#many-posts-missing-at-once
       - alert: TksListHidesStoredPosts
         # A page without posts is normal where the account posted nothing in

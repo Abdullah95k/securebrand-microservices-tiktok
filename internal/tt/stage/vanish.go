@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/crawl/checkpoint"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/detect"
@@ -30,10 +32,12 @@ import (
 // reader cannot tell a deletion from a post made private or removed, so a
 // post is never "deleted", and nothing is (D8).
 //
-// Guards: a short or empty page marks nothing (tt.posts.unavailable.
-// min_page_posts); more candidates on one page than max_per_page is a
-// reading problem, and none is checked (with check_crowded they are, until
-// one is still public); an account that is private, banned
+// Guards: a page with fewer than tt.posts.unavailable.min_page_posts marks
+// nothing (0, in production: every page is compared, since an account that
+// posts less than that in the week a page covers was never checked); more candidates on one page than max_per_page is a
+// reading problem, and none is checked (with check_crowded, on in production
+// since the owner's D-168, they are, on other free exits too, until one is
+// still public: an account can remove many posts at once); an account that is private, banned
 // or gone ends the check before any page is compared, so its posts keep
 // their status; a check reads at most max_checks post pages. Only visible
 // posts are candidates, so an unavailable post is not read again, until a
@@ -49,6 +53,10 @@ const (
 	VanishReadingProblem = "reading_problem"
 	VanishDeferred       = "deferred"
 	VanishError          = "error"
+	// VanishRegion: the post is locked for viewers from the exit's country.
+	VanishRegion = "region_locked"
+	// VanishAsked: its page was read lately and did not settle it.
+	VanishAsked = "asked_lately"
 )
 
 // vanish is one segment's state: every post id the walk's pages returned
@@ -57,15 +65,28 @@ const (
 type vanish struct {
 	seen   map[int64]bool
 	checks int
-	// stopped: a post page was refused or paced; the segment checks no more.
+	// stopped: a post page was refused, or no exit can load one now; the
+	// segment checks no more.
 	stopped bool
+	// until bounds a crowded page's checks, well inside the task's lease.
+	until time.Time
 }
+
+// publicWait is how many times longer than tt.posts.unavailable.
+// ask_again_after a post the list hides but its page still shows waits.
+const publicWait = 7
+
+// crowdedFor is how long one segment reads the pages of an account that
+// removed many posts.
+const crowdedFor = 45 * time.Second
 
 // candidate is a stored post a page did not return.
 type candidate struct {
 	postID  int64
 	created time.Time
+	seen    time.Time
 	photo   bool
+	checkpoint.Missing
 }
 
 func vanishResult(c map[string]int64, result string, n int) {
@@ -76,12 +97,21 @@ func vanishResult(c map[string]int64, result string, n int) {
 	c["vanish_"+result] += int64(n)
 }
 
-// vanished compares a list page asked with cursor (ms) with the account's
+// span is the time a list page stands for, in ms: from the next page's
+// cursor to its own. A page covers about a week before its cursor; one
+// without older posts moves the walk back a week, and those days count as
+// covered too. last: the list ended here, so nothing older is listed.
+type span struct {
+	from, to int64
+	last     bool
+}
+
+// vanished compares a list page with the account's
 // stored posts in the span it covers, and checks the candidates. Only a
 // failure to read the store is returned; a post page that fails marks
 // nothing.
 func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity,
-	v *vanish, res parse.PostListResult, cursor int64, edgeIDs []int64, c map[string]int64) error {
+	v *vanish, res parse.PostListResult, sp span, edgeIDs []int64, c map[string]int64) error {
 	d := s.D
 	cfg := d.Cfg.TT.Posts.Unavailable
 	for _, pb := range res.Posts {
@@ -93,19 +123,16 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 	if !cfg.Enabled || d.DB == nil || sc.UserId == 0 || len(res.Posts) < cfg.MinPagePosts {
 		return nil
 	}
-	oldest := int64(0)
-	for _, pb := range res.Posts {
-		if u := pb.Post.CreatedAt.AsTime().Unix(); oldest == 0 || u < oldest {
-			oldest = u
-		}
-	}
 	// Strictly inside the span: posts at the oldest post's second may be on
 	// the next page, and those at the cursor's second on the one before.
-	lo, hi := time.Unix(oldest, 0), time.Unix(cursor/1000, 0)
+	lo, hi := time.Unix(sp.from/1000, 0), time.Unix(sp.to/1000, 0)
+	if sp.last && cfg.MinPagePosts == 0 {
+		lo = time.Unix(0, 0)
+	}
 	if !lo.Before(hi) {
 		return nil
 	}
-	rows, err := d.DB.Query(ctx, `SELECT post_id, created_at, kind = 'photo' FROM posts
+	rows, err := d.DB.Query(ctx, `SELECT post_id, created_at, last_seen_at, kind = 'photo' FROM posts
 		WHERE user_id = $1 AND created_at > $2 AND created_at < $3 AND status = 'visible'
 		ORDER BY created_at DESC`, sc.UserId, lo, hi)
 	if err != nil {
@@ -114,7 +141,7 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 	var cands []candidate
 	for rows.Next() {
 		var k candidate
-		if err := rows.Scan(&k.postID, &k.created, &k.photo); err != nil {
+		if err := rows.Scan(&k.postID, &k.created, &k.seen, &k.photo); err != nil {
 			rows.Close()
 			return err
 		}
@@ -136,23 +163,103 @@ func (s *AccountStage) vanished(ctx context.Context, b *kafka.Batch, t *tkstaskv
 		vanishResult(c, VanishReadingProblem, len(cands))
 		return nil
 	}
+	lastSeen := map[int64]time.Time{}
+	for _, k := range cands {
+		lastSeen[k.postID] = k.seen
+	}
+	known, err := d.Ckpt.MissingPosts(ctx, sc.UserId, t.JobId, d.now(), lastSeen)
+	if err != nil {
+		slog.Warn("account: missing posts' state", "err", err) // each counts from now
+	}
+	most := cfg.MaxChecks
+	if crowded {
+		most = max(most, cfg.MaxChecksCrowded)
+		if v.until.IsZero() {
+			v.until = time.Now().Add(crowdedFor)
+		}
+	}
+	// A list that leaves out posts still public is a reading problem: the
+	// rest of a crowded page is not asked for.
+	public := func(rest int) {
+		slog.Warn("account: a list page left out many stored posts, one still public; treated as a reading problem",
+			"user_id", sc.UserId, "missing", len(cands), "page_posts", len(res.Posts))
+		vanishResult(c, VanishReadingProblem, rest)
+	}
+	var ask []candidate
 	for i, k := range cands {
-		if v.stopped || v.checks >= cfg.MaxChecks || sc.Username == "" {
-			vanishResult(c, VanishDeferred, len(cands)-i)
+		k.Missing = known[k.postID]
+		if k.Since.IsZero() {
+			k.Since = d.now()
+		}
+		wait := cfg.AskAgainAfter
+		if k.Public {
+			wait *= publicWait
+		}
+		if !k.Asked.IsZero() && d.now().Sub(k.Asked) < wait {
+			if crowded && k.Public {
+				public(len(cands) - i)
+				return nil
+			}
+			vanishResult(c, VanishAsked, 1)
+			continue
+		}
+		ask = append(ask, k)
+	}
+	asked := 0
+	for i, k := range ask {
+		if v.stopped || v.checks >= most || sc.Username == "" || (crowded && time.Now().After(v.until)) {
+			vanishResult(c, VanishDeferred, len(ask)-i)
+			if crowded && asked > 0 {
+				// Some were settled and more are left: the walk does not
+				// count, so the account's next check walks again.
+				c["vanish_left"] += int64(len(ask) - i)
+			}
 			return nil
 		}
 		v.checks++
 		result := s.confirm(ctx, b, t, sc, id, v, k, c)
 		vanishResult(c, result, 1)
+		switch result {
+		case VanishUnavailable:
+			asked++
+			_ = d.Ckpt.DropMissing(ctx, sc.UserId, k.postID)
+		case VanishVisible, VanishUnknownCode, VanishAccount:
+			asked++
+			_ = d.Ckpt.SetMissing(ctx, sc.UserId, k.postID, checkpoint.Missing{Since: k.Since, Asked: d.now(), Public: result == VanishVisible})
+		}
+		if result == VanishRegion {
+			// Known to be there: asked for as seldom as one still public,
+			// but no sign that the list hides posts.
+			asked++
+			_ = d.Ckpt.SetMissing(ctx, sc.UserId, k.postID, checkpoint.Missing{Since: k.Since, Asked: d.now().Add((publicWait - 1) * cfg.AskAgainAfter)})
+		}
 		if crowded && result == VanishVisible {
-			// Still public: the list left it out, and probably the others.
-			slog.Warn("account: a list page left out many stored posts, one still public; treated as a reading problem",
-				"user_id", sc.UserId, "missing", len(cands), "page_posts", len(res.Posts))
-			vanishResult(c, VanishReadingProblem, len(cands)-i-1)
+			public(len(ask) - i - 1)
 			return nil
+		}
+		if result == VanishAccount {
+			v.stopped = true // the account's posts keep their status
 		}
 	}
 	return nil
+}
+
+// loadPost loads a missing post's page on the walk's identity or, while its
+// exit paces its page loads, on another whose exit can load one now. It
+// returns the region of the exit that answered.
+func (s *AccountStage) loadPost(ctx context.Context, t *tkstaskv1.Task, id *session.Identity, page string) (*session.PageLoad, string, error) {
+	d := s.D
+	pl, err := d.Loader.Load(ctx, id, page)
+	if !errors.Is(err, session.ErrPaced) {
+		return pl, id.Tokens()["region"], err
+	}
+	other, aerr := d.Pool.TryAcquireForPageLoad(ctx, d.tierFor("list", t.Stalls))
+	if aerr != nil {
+		return nil, "", err
+	}
+	defer d.Pool.Release(other)
+	pl, err = d.Loader.Load(ctx, other, page)
+	return pl, other.Tokens()["region"], err
 }
 
 // emptyWindow is less than the time a list page covers (about a week before
@@ -184,7 +291,7 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 	v *vanish, k candidate, c map[string]int64) string {
 	d := s.D
 	cfg := d.Cfg.TT.Posts.Unavailable
-	pl, err := d.Loader.Load(ctx, id, postURL(id, sc.Username, k.postID, k.photo))
+	pl, region, err := s.loadPost(ctx, t, id, postURL(id, sc.Username, k.postID, k.photo))
 	if errors.Is(err, session.ErrPaced) || errors.Is(err, session.ErrExitPaused) {
 		v.stopped = true
 		return VanishDeferred
@@ -208,7 +315,7 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 		return VanishError
 	}
 	res, _ := parse.PostPage(pl.HTML, parse.Options{AuthorKey: d.Emit.Key, Query: "post_page"})
-	src := emit.Source{JobID: t.JobId, Query: "post_page", ParserVersion: parse.Version, Mode: t.Mode, Region: regionOf(id)}
+	src := emit.Source{JobID: t.JobId, Query: "post_page", ParserVersion: parse.Version, Mode: t.Mode, Region: strings.ToUpper(region)}
 	switch code := res.StatusCode; {
 	case res.Post != nil && res.Post.Post.PostId == k.postID && res.Post.Post.UserId == sc.UserId:
 		// Still served: the list missed it. Its page refreshes it (a post
@@ -223,17 +330,17 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 	case res.Post != nil:
 		return VanishError // another post or account: never stored under this one
 	case code != 0 && slices.Contains(cfg.Codes, code):
-		region := id.Tokens()["region"]
-		if err := d.Emit.PostUnavailable(ctx, b, src, k.postID, sc.UserId, k.created, code, region); err != nil {
+		if err := d.Emit.PostUnavailable(ctx, b, src, k.postID, sc.UserId, k.created, k.Since, code, region); err != nil {
 			return VanishError
 		}
 		return VanishUnavailable
 	case code != 0 && slices.Contains(cfg.AccountCodes, code):
 		return VanishAccount
+	case code != 0 && slices.Contains(cfg.RegionCodes, code):
+		return VanishRegion
 	case code != 0:
-		// Not known to mean a post that is gone (10204 is unconfirmed:
-		// T34): nothing is marked, and the code goes on the owner's next
-		// probe list.
+		// Not known to mean a post that is gone (T34): nothing is marked,
+		// and the code goes on the owner's next probe list.
 		slog.Info("account: post page answered a statusCode not known to mean a post that is not public",
 			"code", strconv.FormatInt(code, 10))
 		return VanishUnknownCode

@@ -973,12 +973,21 @@ type PostsUnavailable struct {
 	// MaxChecks caps the post pages one account check reads to confirm
 	// candidates; the rest wait for a later walk over their dates.
 	MaxChecks int `koanf:"max_checks"`
+	// MaxChecksCrowded is MaxChecks for a page with more than MaxPerPage
+	// candidates (check_crowded): an account that removed many posts.
+	MaxChecksCrowded int `koanf:"max_checks_crowded"`
+	// AskAgainAfter spaces the reads of one missing post's page that did
+	// not settle it (still public, or a code not known).
+	AskAgainAfter time.Duration `koanf:"ask_again_after"`
 	// Codes are the post page's statusCodes that mean the post is not
 	// public; any other code marks nothing and is counted (unknown_code).
 	Codes []int64 `koanf:"codes"`
 	// AccountCodes mean the account, not the post, is unavailable: its
 	// posts keep their status.
 	AccountCodes []int64 `koanf:"account_codes"`
+	// RegionCodes mean the post is there but not for viewers from the
+	// exit's country: it keeps its status (region_locked).
+	RegionCodes []int64 `koanf:"region_codes"`
 }
 
 // Detect replaces parts of the platform's built-in detect rules
@@ -1577,8 +1586,8 @@ func (t TT) validate() []error {
 	if t.Comments.MaxPerPost < 0 {
 		errs = append(errs, errors.New("tt.comments.max_per_post must be >= 0 (0: no cap)"))
 	}
-	if u := t.Posts.Unavailable; u.Enabled && (u.MinPagePosts < 1 || u.MaxPerPage < 1 || u.MaxChecks < 1 || len(u.Codes) == 0) {
-		errs = append(errs, errors.New("tt.posts.unavailable: min_page_posts, max_per_page and max_checks must be > 0, and codes set"))
+	if u := t.Posts.Unavailable; u.Enabled && (u.MinPagePosts < 0 || u.MaxPerPage < 1 || u.MaxChecks < 1 || u.MaxChecksCrowded < 0 || u.AskAgainAfter < 0 || len(u.Codes) == 0) {
+		errs = append(errs, errors.New("tt.posts.unavailable: max_per_page and max_checks must be > 0, min_page_posts, max_checks_crowded and ask_again_after >= 0, and codes set"))
 	}
 	for _, d := range t.Media.CookieDomains {
 		if d == "" || strings.HasPrefix(d, ".") || strings.ContainsAny(d, "/:* ") || strings.ToLower(d) != d {

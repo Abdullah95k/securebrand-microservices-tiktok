@@ -273,6 +273,8 @@ tt:
       # A page with fewer posts marks nothing: the creator list serves 15,
       # one account 14 throughout (C2), and a short page may be TikTok's
       # time window (C3 §4).
+      # 0: every page is compared, empty ones too (a post is still marked
+      # only by its own page).
       min_page_posts: 14
       # More candidates than this on one page is a reading problem.
       max_per_page: 3
@@ -283,10 +285,21 @@ tt:
       # Post pages one account check reads to confirm candidates (93 KB
       # and 1.3 s each: C3 §5).
       max_checks: 5
+      # The same for a page with more than max_per_page missing
+      # (check_crowded). What is left over has the walk repeated at the
+      # account's next check.
+      max_checks_crowded: 60
+      # A missing post whose page did not settle it (still public, or a code
+      # not known) is asked for again after this at the earliest.
+      ask_again_after: 20h
       # The post page's statusCode for a post that is not public: 10216, a
-      # post made private (yt-dlp's; T6). Other codes mark nothing and are
-      # counted (unknown_code; 10204 "item not exist" is unconfirmed: T34).
-      codes: [10216]
+      # post made private (yt-dlp's; T6), and 10204, one deleted or removed
+      # (T34: all 6 of C6's and 56 of 75 answers in production; owner D-168).
+      # Other codes mark nothing and are counted (unknown_code).
+      codes: [10216, 10204]
+      # A post locked for viewers from the exit's country (gallery-dl's
+      # reading of 10231): still there, so it keeps its status.
+      region_codes: [10231]
       # Codes about the account (unknown, banned, private): its posts keep
       # their status.
       account_codes: [10202, 10221, 10222]

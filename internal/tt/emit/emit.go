@@ -123,11 +123,16 @@ func (e *Emitter) Post(ctx context.Context, b *kafka.Batch, src Source, p *ttv1.
 // with status UNAVAILABLE and only its keys, the page's statusCode and the
 // exit's region set (docs/tiktok/discovery-plan.md §17). Its event id is the
 // job's, so a post that went again after coming back is a new event.
-func (e *Emitter) PostUnavailable(ctx context.Context, b *kafka.Batch, src Source, postID, userID int64, created time.Time, code int64, region string) error {
+func (e *Emitter) PostUnavailable(ctx context.Context, b *kafka.Batch, src Source, postID, userID int64, created, since time.Time, code int64, region string) error {
 	key := strconv.FormatInt(postID, 10)
 	p := &ttv1.Post{PostId: postID, UserId: userID, CreatedAt: timestamppb.New(created),
 		Status: ttv1.PostStatus_POST_STATUS_UNAVAILABLE, StatusCode: proto.Int64(code), StatusRegion: region}
-	e.stamp(src, "post-unavailable:"+key+":"+src.JobID, p, func(o *commonv1.Observation) { p.Obs = o })
+	e.stamp(src, "post-unavailable:"+key+":"+src.JobID, p, func(o *commonv1.Observation) {
+		if o != nil && !since.IsZero() {
+			o.ObservedAt = timestamppb.New(since)
+		}
+		p.Obs = o
+	})
 	return b.AddProto(ctx, topics.Post, key, p)
 }
 

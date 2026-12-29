@@ -115,6 +115,12 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			return sharedsched.Every(ctx, "gauges", 5*time.Minute, planner.TierGauges)
 		},
 		func(ctx context.Context) error {
+			return sharedsched.Every(ctx, "post-drops", 10*time.Minute, func(ctx context.Context) error {
+				_, err := planner.WalkAfterDrops(ctx)
+				return err
+			})
+		},
+		func(ctx context.Context) error {
 			lag := &sharedsched.LagGauges{Admin: admin, Prefix: cfg.Kafka.TopicPrefix}
 			return sharedsched.Every(ctx, "consumer-lag", 30*time.Second, lag.Tick)
 		},
