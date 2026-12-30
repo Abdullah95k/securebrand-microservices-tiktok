@@ -1289,10 +1289,16 @@ type API struct {
 }
 
 type Privacy struct {
-	PIIMode               string    `koanf:"pii_mode"`
-	AuthorHMACKey         string    `koanf:"author_hmac_key"`
-	DownloadAuthorAvatars bool      `koanf:"download_author_avatars"`
-	Retention             Retention `koanf:"retention"`
+	PIIMode               string `koanf:"pii_mode"`
+	AuthorHMACKey         string `koanf:"author_hmac_key"`
+	DownloadAuthorAvatars bool   `koanf:"download_author_avatars"`
+	// Only people who comment regularly have their picture downloaded:
+	// AuthorAvatarsMinComments comments or replies stored, or comments on
+	// AuthorAvatarsMinAccounts monitored accounts (0: that way does not
+	// count). MinComments 0 or 1, or MinAccounts 1: everyone's.
+	AuthorAvatarsMinComments int       `koanf:"author_avatars_min_comments"`
+	AuthorAvatarsMinAccounts int       `koanf:"author_avatars_min_accounts"`
+	Retention                Retention `koanf:"retention"`
 }
 
 type Retention struct {

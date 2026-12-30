@@ -451,11 +451,13 @@ func emitComments(ctx context.Context, d *Deps, b *kafka.Batch, t *tkstaskv1.Tas
 // avatar owned by the author's account, its id from the picture's own key,
 // so a picture is downloaded once and again only when it changes. The link
 // is the comment's avatar_thumb, TikTok's smallest size (about 100 px).
-// Pictures already stored, handed over or deleted are not queued again;
+// Pictures already stored, handed over or deleted are not queued again, and
+// those of people who comment rarely are not downloaded at all (regulars);
 // media files go from the downloader to TikTok's CDN directly, not through
 // any proxy tier.
 func (d *Deps) authorAvatars(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, src emit.Source, cbs []parse.CommentBundle) (int64, error) {
 	byID := map[string]*ttv1.Media{}
+	stored := map[string]bool{} // metadata stored, no file
 	var ids []string
 	for _, cb := range cbs {
 		a := cb.Comment.GetAuthor()
@@ -474,24 +476,43 @@ func (d *Deps) authorAvatars(ctx context.Context, b *kafka.Batch, t *tkstaskv1.T
 		return 0, nil
 	}
 	if d.DB != nil {
-		rows, err := d.DB.Query(ctx, `SELECT media_id::text FROM media WHERE media_id = ANY($1::uuid[])
-			AND status IN ('stored', 'ready', 'deleted', 'expired')`, ids)
+		rows, err := d.DB.Query(ctx, `SELECT media_id::text, coalesce(status IN ('stored', 'ready', 'deleted', 'expired'), false)
+			FROM media WHERE media_id = ANY($1::uuid[])`, ids)
 		if err != nil {
 			return 0, err
 		}
-		known, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return 0, err
-		}
-		for _, k := range known {
-			delete(byID, k)
+		var id string
+		var file bool
+		if _, err := pgx.ForEachRow(rows, []any{&id, &file}, func() error {
+			if !file {
+				stored[id] = true
+				return nil
+			}
+			delete(byID, id)
 			metrics.CommenterAvatars.WithLabelValues("known").Inc()
+			return nil
+		}); err != nil {
+			return 0, err
 		}
+	}
+	regular, err := d.regulars(ctx, cbs, byID)
+	if err != nil {
+		return 0, err
 	}
 	var queued int64
 	for _, id := range ids {
 		m := byID[id]
 		if m == nil {
+			continue
+		}
+		if regular != nil && !regular[m.GetUserId()] {
+			metrics.CommenterAvatars.WithLabelValues("left_out").Inc()
+			if stored[id] {
+				continue // its metadata too is known already
+			}
+			if err := d.Emit.Media(ctx, b, src, m); err != nil {
+				return queued, err
+			}
 			continue
 		}
 		if err := d.Emit.Media(ctx, b, src, m); err != nil {
@@ -506,6 +527,76 @@ func (d *Deps) authorAvatars(ctx context.Context, b *kafka.Batch, t *tkstaskv1.T
 		metrics.CommenterAvatars.WithLabelValues("queued").Inc()
 	}
 	return queued, nil
+}
+
+// regulars returns which authors of pics comment often enough for their
+// picture to be downloaded (owner, 2026-12-30: most pictures were deleted
+// unread): privacy.author_avatars_min_comments comments or replies, or
+// comments on author_avatars_min_accounts monitored accounts, the page's
+// included. nil: every author's is.
+//
+// It reads at most min_comments rows an author by comments_author_idx: with
+// that many the author passes, with fewer they are all there are, so the
+// accounts among them are counted right too.
+func (d *Deps) regulars(ctx context.Context, cbs []parse.CommentBundle, pics map[string]*ttv1.Media) (map[int64]bool, error) {
+	least, accounts := d.Cfg.Privacy.AuthorAvatarsMinComments, d.Cfg.Privacy.AuthorAvatarsMinAccounts
+	if least <= 1 || accounts == 1 || d.DB == nil || len(pics) == 0 {
+		return nil, nil
+	}
+	type author struct {
+		id            int64
+		comments, via map[int64]bool
+	}
+	byKey := map[string]*author{}
+	wanted := map[int64]*author{}
+	for _, m := range pics {
+		if wanted[m.GetUserId()] != nil {
+			continue // two pictures of one person on a page
+		}
+		key := m.AuthorKey
+		if len(key) == 0 {
+			key = d.Emit.Key(m.GetUserId())
+		}
+		a := &author{id: m.GetUserId(), comments: map[int64]bool{}, via: map[int64]bool{}}
+		byKey[string(key)], wanted[a.id] = a, a
+	}
+	for _, cb := range cbs {
+		if a := wanted[cb.Comment.GetAuthor().GetUserId()]; a != nil {
+			a.comments[cb.Comment.CommentId], a.via[cb.Comment.UserId] = true, true
+		}
+	}
+	out := map[int64]bool{}
+	pass := func(a *author) bool {
+		return len(a.comments) >= least || (accounts > 0 && len(a.via) >= accounts)
+	}
+	var ask [][]byte
+	for k, a := range byKey {
+		if out[a.id] = pass(a); !out[a.id] {
+			ask = append(ask, []byte(k))
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	rows, err := d.DB.Query(ctx, `SELECT k.author_key, c.comment_id, c.user_id FROM unnest($1::bytea[]) AS k(author_key)
+		CROSS JOIN LATERAL (SELECT comment_id, user_id FROM comments WHERE author_key = k.author_key LIMIT $2) c`, ask, least)
+	if err != nil {
+		return nil, err
+	}
+	var key []byte
+	var comment, via int64
+	if _, err := pgx.ForEachRow(rows, []any{&key, &comment, &via}, func() error {
+		if a := byKey[string(key)]; a != nil {
+			a.comments[comment], a.via[via] = true, true
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for _, a := range byKey {
+		out[a.id] = pass(a)
+	}
+	return out, nil
 }
 
 func topLevelSeen(res parse.CommentsResult) []jobs.SeenComment {

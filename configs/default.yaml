@@ -384,6 +384,11 @@ privacy:
   # Comment and reply authors' profile pictures, queued once per picture
   # (owner D-097); monitored accounts' are always queued with their media.
   download_author_avatars: false
+  # Only of people with this many comments or replies stored, or comments on
+  # this many monitored accounts; the others' metadata is kept, not the
+  # file. min_comments 0 or 1: everyone's.
+  author_avatars_min_comments: 0
+  author_avatars_min_accounts: 0
   retention:
     comments_days: 365
     authors_inactive_days: 365

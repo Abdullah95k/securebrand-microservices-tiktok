@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -23,11 +24,13 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/fakett"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/session"
+	shared "github.com/abdullah95k/securebrand-microservices-tiktok/internal/store"
 	ttclient "github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/client"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/parse"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/task"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/topics"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/tttest"
 )
 
@@ -732,5 +735,85 @@ func TestRepliesOwnPace(t *testing.T) {
 			commentBucket(l) == replyBucket(l) {
 			t.Errorf("lane %v: paces %q and %q", l, commentBucket(l), replyBucket(l))
 		}
+	}
+}
+
+// Only regular commenters' pictures are downloaded (owner D-195): three
+// comments or replies, or two monitored accounts, this page's included. The
+// others' metadata is published once and no file is queued.
+func TestAvatarsOfRegularCommentersOnly(t *testing.T) {
+	h := commentHarness(t, tttest.Options{Faults: signedComments}, &testSigner{})
+	ctx := context.Background()
+	h.d.Cfg.Privacy.AuthorAvatarsMinComments, h.d.Cfg.Privacy.AuthorAvatarsMinAccounts = 3, 2
+	at := h.d.now().Truncate(time.Second)
+	if _, err := ttstore.EnsurePartitions(ctx, h.d.DB, at, shared.PartitionWindow{MonthsBack: 3, MonthsAhead: 1, DaysBack: 1, DaysAhead: 1}); err != nil {
+		t.Fatal(err)
+	}
+	stored := func(author, id, via int64, months int) {
+		t.Helper()
+		if _, err := h.d.DB.Exec(ctx, `INSERT INTO comments (post_created_at, post_id, comment_id, user_id, depth, author_key, content_hash, first_seen_at, last_seen_at)
+			VALUES ($1, 1, $2, $3, 0, $4, '\x01', now(), now())`, at.AddDate(0, -months, 0), id, via, h.d.Emit.Key(author)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Stored before: author 1 two comments, 2 one on another account, 3 one
+	// on the same account, 4 the page's own comment; 5 none.
+	stored(1, 101, 70, 0)
+	stored(1, 102, 70, 2)
+	stored(2, 201, 71, 1)
+	stored(3, 301, 70, 0)
+	stored(4, 401, 70, 0)
+	comment := func(author, id int64) parse.CommentBundle {
+		return parse.CommentBundle{Comment: &ttv1.Comment{CommentId: id, UserId: 70, Author: &ttv1.Person{UserId: proto.Int64(author),
+			AvatarUrl: fmt.Sprintf("https://p16.example/tos-avt/a%d~tplv-x:100:100.jpeg?x-expires=1", author)}}}
+	}
+	page := []parse.CommentBundle{comment(1, 103), comment(2, 202), comment(3, 302), comment(4, 401), comment(5, 501),
+		comment(6, 601), comment(6, 602), comment(6, 603)} // 6: three on this page
+	run := func(job string) (queued, published []int64) {
+		t.Helper()
+		b := h.d.Producer.NewBatch()
+		if _, err := h.d.authorAvatars(ctx, b, &tkstaskv1.Task{JobId: job}, emit.Source{JobID: job}, page); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Wait(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// The harness reads records while it drains: a check moves them.
+		h.check(job+"-drain", commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL, task.ScopeFromRef("u:"+h.env.World.Accounts()[0].Username))
+		for _, r := range records(h, topics.TaskMedia, job, func() *tkstaskv1.Task { return &tkstaskv1.Task{} }) {
+			queued = append(queued, r.GetMedia().GetMedia().GetUserId())
+		}
+		for _, m := range records(h, topics.Media, job, func() *ttv1.Media { return &ttv1.Media{} }) {
+			published = append(published, m.GetUserId())
+		}
+		slices.Sort(queued)
+		slices.Sort(published)
+		return queued, published
+	}
+	queued, published := run("regulars")
+	if want := []int64{1, 2, 6}; !slices.Equal(queued, want) {
+		t.Errorf("queued %v, want %v", queued, want)
+	}
+	if want := []int64{1, 2, 3, 4, 5, 6}; !slices.Equal(published, want) {
+		t.Errorf("metadata %v, want %v", published, want)
+	}
+	// Metadata stored: not published again for those left out; one who
+	// comments a third time is queued.
+	for _, cb := range page[2:5] {
+		a := cb.Comment.Author
+		if _, err := h.d.DB.Exec(ctx, `INSERT INTO media (media_id, source_media_id, kind, variant) VALUES ($1::uuid, $1, 'avatar', 'original')`,
+			parse.AvatarMediaID(a.GetUserId(), a.AvatarUrl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored(3, 303, 70, 1)
+	queued, published = run("regulars-again")
+	if want := []int64{1, 2, 3, 6}; !slices.Equal(queued, want) || !slices.Equal(published, want) {
+		t.Errorf("again: queued %v, metadata %v, want %v", queued, published, want)
+	}
+	// Off: everyone's.
+	h.d.Cfg.Privacy.AuthorAvatarsMinComments = 0
+	if queued, _ = run("everyone"); len(queued) != 6 {
+		t.Errorf("off: queued %v, want all 6", queued)
 	}
 }
