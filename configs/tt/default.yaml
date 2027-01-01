@@ -59,6 +59,9 @@ tt:
       # required consumer acknowledged it, or at delete_after (owner,
       # 2026-11-10: tks deletes its own files, replacing D5).
       sweep_every: 5m
+      # Batches of up to 1,000 files deleted side by side in a pod, each on
+      # a database connection (postgres.max_conns).
+      sweep_workers: 2
   proxy:
     tiers: []
     routing:

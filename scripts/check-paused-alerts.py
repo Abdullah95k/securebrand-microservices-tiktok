@@ -23,13 +23,14 @@ CASES = [  # the components paused, the alerts left out
     (["canary", "media-downloader"], set()),
     (["scheduler", "canary", "signer", "media-downloader"] + CRAWLERS,
      SCHEDULER | ACCOUNT | {"TksSignerUnreachable", "TksOnDemandLag"}),
+    (["backup"], {"TksBackupMissing"}),  # backup.suspend, not a component
 ]
 
 
 def groups(helm, paused):
     cmd = [helm, "template", "tks", CHART, "--set", "alerts.enabled=true", "-s", "templates/prometheusrule.yaml"]
     for name in paused:
-        cmd += ["--set", f"components.{name}.paused=true"]
+        cmd += ["--set", "backup.suspend=true" if name == "backup" else f"components.{name}.paused=true"]
     return yaml.safe_load(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)["spec"]["groups"]
 
 

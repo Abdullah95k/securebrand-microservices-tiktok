@@ -142,6 +142,8 @@ var (
 	MediaDiscoveryToStored = histVec("media_discovery_to_stored_seconds", "Time from media discovery to object stored.", prometheus.ExponentialBuckets(1, 2, 14), "kind")
 	MediaOutcome           = counterVec("media_download_total", "Media downloads by outcome.", "kind", "outcome")
 	SubtitleFetches        = counterVec("subtitle_fetches_total", "Videos' subtitle files the crawlers fetched (M17), by result: fetched; failed (an error, a refusal or not WebVTT); expired (the link had expired); too_large (over tt.subtitles.max_bytes, recorded without its text).", "result")
+	MediaDue               = gauge("media_due_files", "tks media files past their deadline and still stored (each media downloader).")
+	MediaDueOldest         = gauge("media_due_oldest_seconds", "How long the media file longest past its deadline has been due (each media downloader).")
 	MediaDeleted           = counterVec("media_deleted_total", "Media objects deleted by reason.", "reason")
 
 	// Persistence and jobs.
@@ -229,7 +231,7 @@ var (
 	ErasureOutcomes   = counterVec("erasure_outcomes_total", "Answers sent on lifecycle.erasure_outcomes.v1, by result (DONE, NOTHING_HELD, REFUSED).", "result")
 	ErasurePending    = gauge("erasure_pending", "Erasure requests recorded and not yet applied (leader scheduler).")
 	ErasureSuppressed = counterVec("erasure_suppressed_total", "Records of erased accounts the persister and the media downloader dropped (profiles, profile pictures) or rewrote to the replacement, by kind and result.", "kind", "result")
-	CommenterAvatars  = counterVec("commenter_avatars_total", "Comment and reply authors' profile pictures (owner D-097): queued for download, or known (stored before).", "result")
+	CommenterAvatars  = counterVec("commenter_avatars_total", "Comment and reply authors' profile pictures (owner D-097): queued for download, known (stored before), or left_out (comments too rarely, owner D-195).", "result")
 	DiscoverPages     = counterVec("discover_pages_total", "tks discovery page reads (search, hashtag, sound, feed, related pages), by source and result (ok, gone, refused, error).", "source", "result")
 	DiscoverReads     = counterVec("discover_reads_total", "tks discovery page reads that ended, by source and why they stopped (end, cap, day_cap, stuck, empty, gone, refused).", "source", "stop")
 	DiscoverPosts     = counterVec("discover_posts_total", "tks posts found on discovery pages, by source.", "source")

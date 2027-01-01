@@ -100,8 +100,9 @@ func NewMedia(ctx context.Context, cfg *config.Config, o MediaOptions) (*Media, 
 	m.Sweeper = &ttmedia.Sweeper{DB: o.DB, S3: o.S3, Producer: producer, Bucket: cfg.S3.MediaBucket, Prefix: cfg.S3.MediaPrefix,
 		RequiredConsumers: cfg.TT.Content.Media.RequiredConsumers,
 		DeleteAfter:       cfg.TT.Content.Media.DeleteAfter, Contract: cfg.TT.Content.Enabled,
-		Options: conformance.Options{Production: cfg.TT.Content.Production}, Now: o.Now}
+		Options: conformance.Options{Production: cfg.TT.Content.Production}, Workers: cfg.TT.Content.Media.SweepWorkers, Now: o.Now}
 	every := cfg.TT.Content.Media.SweepEvery
-	m.Components = []run.Func{down.Run, ledger.Run, func(ctx context.Context) error { return m.Sweeper.Run(ctx, every) }}
+	m.Components = []run.Func{down.Run, ledger.Run, func(ctx context.Context) error { return m.Sweeper.Run(ctx, every) },
+		func(ctx context.Context) error { return m.Sweeper.RunBacklog(ctx, every) }}
 	return m, nil
 }

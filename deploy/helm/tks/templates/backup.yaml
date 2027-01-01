@@ -17,6 +17,7 @@ spec:
   {{- with .Values.backup.timeZone }}
   timeZone: {{ . | quote }}
   {{- end }}
+  suspend: {{ .Values.backup.suspend }}
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 3

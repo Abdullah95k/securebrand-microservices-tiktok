@@ -81,6 +81,9 @@ config:
 # them. TksBackupMissing fires when none succeeded for 26 hours.
 backup:
   enabled: false
+  # true: the CronJob stays and starts no dump, and TksBackupMissing is left
+  # out. For a deployment whose databases are backed up another way.
+  suspend: false
   schedule: "17 2 * * *"
   timeZone: Asia/Baghdad
   postgresRole: reader

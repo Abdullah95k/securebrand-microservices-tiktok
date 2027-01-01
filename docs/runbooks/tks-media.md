@@ -4,6 +4,8 @@ tks always publishes media **metadata** (`tt.media.v1`: covers, photos, video re
 
 **Which kinds.** `tt.media.kinds` lists the kinds downloaded (`cover`, `origin_cover`, `dynamic_cover`, `video`, `photo`, `avatar`, `music_cover`, `comment_image`): every kind by default. A kind left out is never queued; its metadata is still published. The video policy still picks the renditions, and `none` still means no covers. Production leaves out `music_cover` (the master, 2026-11-11), because sb-analysis skips music covers by policy (`policy:image/audio_cover`).
 
+**Commenters' pictures.** With `privacy.download_author_avatars`, comment and reply authors' profile pictures are downloaded too, in production only of people with 3 comments or replies stored, or comments on 2 monitored accounts (`privacy.author_avatars_min_comments`, `author_avatars_min_accounts`; `min_comments` 0 or 1: everyone's). The others' metadata is kept; their picture is queued when a later comment makes them regular. `tks_commenter_avatars_total{result}`: `queued`, `known` (a file stored before), `left_out`.
+
 **How old a post.** `tt.media.max_age` downloads a post's media files (its video, covers, photos, music cover and comment images) only while the post is younger than it (its age by the post id's time, T8), from any job: a check, a backfill or a metrics walk; 0 is no limit. Avatars belong to no post and are not limited. Production sets 7 days (owner D-052, 2026-11-11: "Download posts that are only 7 days old or newer"): `backfill_video_policy` holds only for an account's first read, so without it the daily (30 days) and weekly (a year) metrics walks would download every older post's files once.
 
 ## What happens when it is on
@@ -20,10 +22,19 @@ tks always publishes media **metadata** (`tt.media.v1`: covers, photos, video re
 
 Each deletion removes the object, goes out on `tt.media.deleted.v1` (`ACKED` or `TTL_EXPIRED`) and, with the contract on, `content.media.deleted.v1` (`PROCESSED` or `EXPIRED`), and marks the row `deleted`. Rows are claimed with `SKIP LOCKED`, so several downloader pods sweep side by side. tks still installs no bucket lifecycle rule; at start the downloader warns of any rule that would expire objects. The bucket's credentials must allow deleting under `s3.media_prefix`. The sweeper deletes **only** objects in `s3.media_bucket` whose key starts with `s3.media_prefix` (`tks/`): the media bucket is shared with the other platforms' services (`igs/`, `yts/`, …) and tks's key may delete anywhere in it, so a row naming any other object is never deleted (checked in the query and again before each delete).
 
+The sweeper works in batches of up to 1,000 files, `sweep_workers` (2) side by side in a pod, each with one delete request to the store (S3 `DeleteObjects`; what it does not confirm is deleted one by one) and one database connection. Files past their deadline come first, found by `media_ready_idx`; acknowledged ones by the time of their acknowledgement (`media_acks_time_idx`), only those new since the last sweep, and from the start every 6 h. A file whose object could not be deleted stays `ready` for the next sweep.
+
 The contract for the consuming services:
 - **Read** `tt.media.ready.v1`; the object is at `object.bucket`/`object.key` (a presigned link in `presigned_url` when `media.presign` is on).
 - **Acknowledge** on `tt.media.processed.v1` (`common.v1.MediaProcessed`, `consumer` set to the service's name): `PROCESSED` or `FAILED_PERMANENT` is recorded in `tt.media_acks` (and `processed_at`); `FAILED_RETRYABLE` makes tks announce the file again (`attempt` 2, 3, …) up to `media.max_retryable_failures` times, then nothing more.
 - **Deletions** go out on **`tt.media.deleted.v1`** (key: the media id) from tks's sweeper; the ledger also accepts them from elsewhere and marks the row `deleted` with `deleted_at`, so the API no longer names an object that is gone; the file is not downloaded again.
+
+## Deletion falls behind
+
+`TksMediaDeletionBehind`: `tks_media_due_oldest_seconds` is above 6 h; `tks_media_due_files` is how many files are past their deadline and still stored. `tks_media_deleted_total{reason}` is the pace, and the log line `media sweeper: still deleting` comes every minute of a long sweep.
+1. `media sweeper: sweep failed` in the log names the cause: the store (refused or slow deletes), Kafka or the database.
+2. It works, but too slowly: raise `tt.content.media.sweep_workers` (mind `postgres.max_conns`, 4 in production, shared with the downloads) or the pods, if the store's disk allows.
+3. `objects not deleted` again and again for the same few: the store refuses them; look at its log.
 
 ## The shared contract's hand-off (M15b)
 

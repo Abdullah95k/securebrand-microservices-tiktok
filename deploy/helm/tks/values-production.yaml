@@ -66,6 +66,11 @@ config:
   # directly, never through a proxy tier.
   privacy:
     download_author_avatars: true
+    # Only people who comment regularly (owner D-195, 2026-12-30): the
+    # analysis service reads about 3 in 100 pictures, those of regular
+    # commenters first, and the rest was deleted unread after 72 h.
+    author_avatars_min_comments: 3
+    author_avatars_min_accounts: 2
   # The account score sets each monitored account's tier (T0 best to T3)
   # from reach, relevance and activity, so the budget slows the lowest
   # tiers first and a backlog runs the best accounts first (owner D-027).
