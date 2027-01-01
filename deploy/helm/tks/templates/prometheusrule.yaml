@@ -1,7 +1,8 @@
 {{- if .Values.alerts.enabled }}
 {{- /* Alerts that fire just because a component is held at 0 pods
 (components.<name>.paused), and the components: each is left out while all
-of its components are paused. scripts/check-paused-alerts.py checks this. */}}
+of its components are paused (and TksBackupMissing while backup.suspend is
+on). scripts/check-paused-alerts.py checks this. */}}
 {{- $crawlers := list "crawler-account" "crawler-post" "crawler-thread" }}
 {{- $silenced := dict
   "TksSchedulerNoLeader" (list "scheduler")
@@ -20,6 +21,7 @@ of its components are paused. scripts/check-paused-alerts.py checks this. */}}
   {{- end }}
   {{- if $all }}{{ $_ := set $drop $alert true }}{{ end }}
 {{- end }}
+{{- if .Values.backup.suspend }}{{ $_ := set $drop "TksBackupMissing" true }}{{ end }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -35,7 +37,7 @@ spec:
   {{- if not $drop }}
   {{- $file | nindent 2 }}
   {{- else }}
-  # Left out while their components are paused: {{ keys $drop | sortAlpha | join ", " }}.
+  # Left out while their components (or the backup) are paused: {{ keys $drop | sortAlpha | join ", " }}.
   groups:
   {{- range (fromYaml $file).groups }}
     {{- $rules := list }}
