@@ -346,9 +346,9 @@ tt:
   retention:
     comments_days: 0          # comment partitions
     metrics_days: 0           # post_metrics and account_snapshots partitions
-    authors_inactive_days: 0  # people not seen since
+    authors_inactive_days: 0  # people not seen since (make people_seen_idx again first: migration 00032)
     jobs_days: 0              # finished jobs and canary runs
-    media_rows_days: 0        # media rows never handed over
+    media_rows_days: 0        # media rows never handed over (make media_unscrubbed_idx again first: 00032)
     raw_payload_days: 0       # raw answers sampled to the raw bucket
   # Paced admission of new accounts (discovery-plan §5.3): their first read
   # (365 days of posts and comments) waits in a queue, the owner's own first,

@@ -83,7 +83,9 @@ func (m *Maintenance) Tick(ctx context.Context) error {
 			AND discovered_at < $2::timestamptz - make_interval(days => $1) LIMIT 5000)`, ret.MediaRowsDays},
 		// Rows of media handed over stay, as the record that it was, but
 		// without what ties them to a person or its content. An empty
-		// source_media_id marks a row done (media_unscrubbed_idx).
+		// source_media_id marks a row done (no index since 00032: make
+		// one before media_rows_days is switched on, and people_seen_idx
+		// before authors_inactive_days).
 		{`UPDATE media SET source_media_id = '', source_url = NULL, comment_id = NULL, author_key = NULL, sha256 = NULL,
 			s3_key = NULL, last_error = NULL
 			WHERE media_id IN (SELECT media_id FROM media WHERE status IN ('deleted','expired') AND source_media_id <> ''
