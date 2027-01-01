@@ -7,6 +7,7 @@
 //	tksctl fixtures add|scrub            scrub a real answer into a golden fixture (M4) / scrub old fixtures again
 //	tksctl apikey create|revoke          make a tks-api client and print its key once / revoke a key (M6b)
 //	tksctl accounts import               register a list of accounts for a client, with a report (M10a)
+//	tksctl accounts retire-unfound       count the accounts TikTok never showed; --apply switches their checks off
 //	tksctl discovery keywords seed|import|list   discovery keywords (seed: the Iraq list; M10a)
 //	tksctl dlq replay                    send dead letters back: tasks to run again, set-aside records as they were (M9c)
 //	tksctl content export [--since T]    send the content.* events of the tt.*.v1 records Kafka still holds (M15a)
@@ -39,6 +40,7 @@ commands:
   apikey revoke --prefix PREFIX
   accounts import FILE --client NAME [--label L]... [--dry-run] [--disable-missing [--confirm] [--force]]
   accounts import --report BATCH --client NAME [--problems]
+  accounts retire-unfound [--checks 3] [--min-age 72h] [--list FILE] [--apply]   (counts only without --apply)
   discovery keywords seed | discovery keywords import --file F | discovery keywords list [--language L] [--group G]
   discovery stored-mentions [--apply]           people named in posts stored while discovery was off
   dlq replay [--topic tks.task.dlq|tks.persist.dlq] [--reason R] [--max N] [--idle D]
@@ -108,6 +110,8 @@ func main() {
 		out, err = apikeyRevoke(ctx, cfg, rest)
 	case "accounts import":
 		out, err = accountsImport(ctx, cfg, rest)
+	case "accounts retire-unfound":
+		out, err = accountsRetireUnfound(ctx, cfg, rest)
 	case "discovery keywords":
 		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 			usage()

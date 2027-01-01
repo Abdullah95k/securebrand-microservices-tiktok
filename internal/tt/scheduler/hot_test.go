@@ -100,7 +100,7 @@ func TestHotCheckBesideWalk(t *testing.T) {
 		t.Fatalf("next tick's job %s, want the check beside the walk", mode)
 	}
 	f := &Finalizer{DB: e.db, Cfg: e.cfg, Now: func() time.Time { return now.Add(time.Hour) }}
-	if err := f.schedule(ctx, walk, "completed", dispatch.ModeRefresh, params, now, &dispatch.Account{UserID: 70, Status: "active"}, true); err != nil {
+	if err := f.schedule(ctx, walk, "completed", dispatch.ModeRefresh, params, now, &dispatch.Account{UserID: 70, Status: "active"}, "", true); err != nil {
 		t.Fatal(err)
 	}
 	var raw []byte
@@ -140,7 +140,7 @@ func TestOvertakenCheckCounts(t *testing.T) {
 		{"completed", at.Add(5 * time.Hour), at.Add(5 * time.Hour)},
 		{"completed", at.Add(2 * time.Hour), at.Add(5 * time.Hour)}, // never back
 	} {
-		if err := f.schedule(ctx, older, c.final, dispatch.ModeIncremental, nil, c.created, acc, true); err != nil {
+		if err := f.schedule(ctx, older, c.final, dispatch.ModeIncremental, nil, c.created, acc, "", true); err != nil {
 			t.Fatal(err)
 		}
 		var got time.Time
@@ -230,7 +230,7 @@ func TestWalksOnlyWhenRead(t *testing.T) {
 		{"cancelled backfill", "cancelled", map[string]int64{"lists_age": 1}, true},
 	} {
 		if err := f.schedule(ctx, job, c.final, dispatch.ModeFull, nil, time.Now(), &dispatch.Account{UserID: 72, Status: "active"},
-			listRead(c.counters)); err != nil {
+			"", listRead(c.counters)); err != nil {
 			t.Fatal(err)
 		}
 		if got := due(); got != c.due {
@@ -289,7 +289,7 @@ func TestSuccessEndsBackoff(t *testing.T) {
 		hours       float64
 	}{{"success after failures", "completed", 3, 2.75}, {"another failure", "failed", 3, 22}, {"usual success", "completed", 0, 22}} {
 		e.exec(t, `UPDATE account_schedule SET consecutive_failures = $1, next_run_at = now() + interval '22 hours'`, c.failures)
-		if err := f.schedule(ctx, job, c.final, dispatch.ModeIncremental, nil, time.Now(), &dispatch.Account{UserID: 76, Status: "active"}, true); err != nil {
+		if err := f.schedule(ctx, job, c.final, dispatch.ModeIncremental, nil, time.Now(), &dispatch.Account{UserID: 76, Status: "active"}, "", true); err != nil {
 			t.Fatal(err)
 		}
 		var hours float64

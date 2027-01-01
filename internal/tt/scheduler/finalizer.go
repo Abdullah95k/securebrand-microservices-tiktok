@@ -407,6 +407,13 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 	if userID == nil && acc != nil {
 		userID = &acc.UserID
 	}
+	never := neverFound(kind, acc, final, st.Counters)
+	if never == neverGone {
+		// TikTok's "banned or not available" read as a completed check, so
+		// such names were asked for every 2 h 45 min for good (2027-01-01:
+		// 432 names, 4 in 10 page loads).
+		final = "failed"
+	}
 	now := f.now().UTC()
 	ev := &commonv1.JobEvent{
 		EventId: id + ":" + final, JobId: id, Status: jobStatus(final), Kind: kind, SubjectRef: ref,
@@ -449,7 +456,7 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 		// wrote the next read (tt.follow_lists, tt.discovery_targets); a
 		// topic post is read once (tt.topic_reads).
 	default:
-		if err := f.schedule(ctx, jid, final, mode, params, created, acc, listRead(st.Counters)); err != nil {
+		if err := f.schedule(ctx, jid, final, mode, params, created, acc, never, listRead(st.Counters)); err != nil {
 			return err
 		}
 	}
@@ -535,6 +542,38 @@ func listRead(c map[string]int64) bool {
 	return false
 }
 
+// A scheduled account tks has never read: what its check found instead.
+const (
+	// neverGone: TikTok answers that there is no such account, or that it is
+	// banned or not available.
+	neverGone = "gone"
+	// neverQuiet: known by its secUid alone, and its list names nobody: it
+	// is private, or without a post in the time read.
+	neverQuiet = "quiet"
+)
+
+// neverGoneChecks is how many checks in a row must find no such account
+// before it gets the rhythm of one that is gone: until then the failures
+// stretch its interval, so that one wrong answer costs a new account hours,
+// not a week.
+const neverGoneChecks = 3
+
+// neverFound tells what a finished check of an account without a stored
+// record found ("": it has one, or the check says nothing about it).
+func neverFound(kind string, acc *dispatch.Account, final string, c map[string]int64) string {
+	switch {
+	case acc != nil || c["accounts"] > 0 || c["posts"] > 0 || (kind != dispatch.KindScheduled && kind != dispatch.KindBackfill):
+		return ""
+	case final != "completed" && final != "failed":
+		return ""
+	case c["accounts_unavailable"] > 0 || c["accounts_banned"] > 0:
+		return neverGone
+	case final == "completed" && (c["accounts_private"] > 0 || listRead(c)):
+		return neverQuiet
+	}
+	return ""
+}
+
 // schedule moves the account's schedule on after its job (the row whose
 // last job this was): its user id once known, the failure count that
 // stretches its interval, the last successful check, the metrics walks
@@ -542,9 +581,11 @@ func listRead(c map[string]int64) bool {
 // (private, banned, gone) gets the lighter checks of
 // tt.freshness.inactive, spaced by how long it has been so
 // (inactive_since), until a check finds it active (docs/tiktok/
-// discovery-plan.md §5.4). Walks count from when they ended; the last
-// success from when the check started.
-func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode string, params []byte, created time.Time, acc *dispatch.Account, listRead bool) error {
+// discovery-plan.md §5.4). One never found (never) gets them too: gone ones
+// those of a banned account once neverGoneChecks checks agree, quiet ones a
+// private account's. Walks count from when they ended; the last success from
+// when the check started.
+func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode string, params []byte, created time.Time, acc *dispatch.Account, never string, listRead bool) error {
 	ok := final == "completed" || final == "partial"
 	var p struct {
 		Walk string `json:"walk"`
@@ -560,6 +601,13 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 	if acc != nil {
 		uid = &acc.UserID
 		inactive, status = acc.Status != "active", acc.Status
+	}
+	agree := 0
+	switch never {
+	case neverGone:
+		inactive, agree = true, neverGoneChecks
+	case neverQuiet:
+		inactive, status = true, "private"
 	}
 	if final == "cancelled" {
 		if mode != dispatch.ModeFull {
@@ -599,7 +647,8 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 			last_success_at = CASE WHEN $3 THEN greatest(s.last_success_at, $4) ELSE s.last_success_at END,
 			walks = s.walks || $5::jsonb,
 			inactive_since = CASE WHEN $6 THEN coalesce(s.inactive_since, $7) ELSE NULL END,
-			next_run_at = CASE WHEN $6 THEN greatest(s.next_run_at, $7::timestamptz + make_interval(secs =>
+			next_run_at = CASE WHEN $6 AND s.consecutive_failures + 1 < $12::int THEN s.next_run_at
+				WHEN $6 THEN greatest(s.next_run_at, $7::timestamptz + make_interval(secs =>
 				CASE WHEN $7::timestamptz - coalesce(s.inactive_since, $7) < make_interval(secs => $10::float8) THEN $8::float8 ELSE $11::float8 END))
 				WHEN $3 AND s.consecutive_failures > 0 THEN least(s.next_run_at, $7::timestamptz + make_interval(secs => s.interval_seconds))
 				ELSE s.next_run_at END,
@@ -608,7 +657,7 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 				max(created_at) AS last_post
 			FROM posts WHERE user_id = $2 AND created_at > $7::timestamptz - make_interval(days => $9)) r
 		WHERE s.last_job_id = $1`,
-		jid, uid, ok, created, wb, inactive, f.now(), step.First.Seconds(), max(window, 30), step.For.Seconds(), step.Then.Seconds())
+		jid, uid, ok, created, wb, inactive, f.now(), step.First.Seconds(), max(window, 30), step.For.Seconds(), step.Then.Seconds(), agree)
 	return err
 }
 

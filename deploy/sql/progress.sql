@@ -13,7 +13,7 @@ LEFT JOIN tt.accounts a ON a.user_id = s.user_id
 LEFT JOIN tt.jobs j ON j.job_id = s.last_job_id
 CROSS JOIN LATERAL (SELECT count(*) AS n FROM tt.jobs o WHERE o.account_ref = s.account_ref AND o.lane = 2
     AND o.status IN ('running', 'finalizing')) r
-WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active'
+WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active' AND s.inactive_since IS NULL
   AND coalesce(s.last_success_at, s.admitted_at) < now() - interval '6 hours'
 GROUP BY 1 ORDER BY 2 DESC;
 
@@ -100,7 +100,7 @@ GROUP BY 1, 2 ORDER BY 1, 2;
 WITH u AS (
     SELECT s.*, row_number() OVER (ORDER BY coalesce(s.last_success_at, s.admitted_at)) AS n
     FROM tt.account_schedule s LEFT JOIN tt.accounts a ON a.user_id = s.user_id
-    WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active'
+    WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active' AND s.inactive_since IS NULL
       AND coalesce(s.last_success_at, s.admitted_at) < now() - interval '6 hours'
     ORDER BY n LIMIT 5)
 SELECT u.n AS account, round(extract(epoch FROM now() - u.admitted_at) / 3600, 1) AS admitted_hours_ago,

@@ -84,6 +84,16 @@ The pace:
 
 An account you registered that turns out private, banned or missing stays registered and gets lighter checks (`tt.freshness.inactive`): a private one daily for 7 days, then weekly; a banned or missing one weekly for 30 days, then monthly. The schedule's `inactive_since` says since when. A check that finds it active puts it back on its interval. Discovered accounts move to the dormant list instead (M10c).
 
+## Names never found
+
+A registered account TikTok has never shown has no stored account, only its schedule (`tks_scheduled_accounts{status="unknown"}`). There are two kinds:
+- **No such account, or banned** (a misspelt name, one renamed before it was ever read, one deleted): a check that finds none is a failed one. The first three stretch the interval (2 h 45 min, 5 h 30 min, 11 h), so that one wrong answer does not cost a new account a week; then it is checked weekly for 30 days and monthly after that.
+- **Known by its secUid alone, and private or without a post in the last year:** nothing says its name. Checked daily for 7 days, then weekly, so its first post can come up to a week late.
+
+Either goes back to its interval with the first check that finds it.
+
+`tksctl accounts retire-unfound` counts those of the first kind that at least three checks in a row (`--checks`) did not find, the first of them at least three days ago (`--min-age 72h`). `--list FILE` writes them to a new file for you to look through: some may only be misspelt. `--apply` switches their checks off, which also frees their places (`tt.discovery.max_monitored`). Nothing is deleted; registering or importing an account again switches it back on, so take the names out of your list too.
+
 ## Discovery keywords
 
 The Iraq keyword list (fbs's, `configs/tt/discovery/iraq.yaml`: the country, the Kurdistan Region, the 19 governorates and their cities, in English, Arabic, Sorani and Kurmanji) is loaded into the database once:
