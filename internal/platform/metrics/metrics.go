@@ -142,6 +142,8 @@ var (
 	MediaDiscoveryToStored = histVec("media_discovery_to_stored_seconds", "Time from media discovery to object stored.", prometheus.ExponentialBuckets(1, 2, 14), "kind")
 	MediaOutcome           = counterVec("media_download_total", "Media downloads by outcome.", "kind", "outcome")
 	SubtitleFetches        = counterVec("subtitle_fetches_total", "Videos' subtitle files the crawlers fetched (M17), by result: fetched; failed (an error, a refusal or not WebVTT); expired (the link had expired); too_large (over tt.subtitles.max_bytes, recorded without its text).", "result")
+	MediaDue               = gauge("media_due_files", "tks media files past their deadline and still stored (each media downloader).")
+	MediaDueOldest         = gauge("media_due_oldest_seconds", "How long the media file longest past its deadline has been due (each media downloader).")
 	MediaDeleted           = counterVec("media_deleted_total", "Media objects deleted by reason.", "reason")
 
 	// Persistence and jobs.

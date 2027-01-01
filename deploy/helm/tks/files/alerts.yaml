@@ -500,6 +500,18 @@ groups:
           summary: tks's cost has not been priced for an hour (A5)
           description: The leader's cost loop fails (Postgres or Redis), or no scheduler leads; its logs say which.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-objectives.md#a5-cost-per-account-per-day
+      - alert: TksMediaDeletionBehind
+        # Files due for deletion stay and fill the store's disk (2027-01-01:
+        # the sweeper fell days behind and nothing said so).
+        expr: max(tks_media_due_oldest_seconds) > 6 * 3600
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "A media file due for deletion has waited {{ $value | humanizeDuration }}"
+          description: >-
+            tks-media-downloader's sweeper does not keep up, or the object
+            store refuses deletes. tks_media_due_files says how many wait.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-media.md#deletion-falls-behind
       - alert: TksMediaRefused
         expr: |
           sum(increase(tks_media_download_total{outcome="refused"}[1h]))

@@ -265,6 +265,9 @@ type ContentMedia struct {
 	// SweepEvery is how often tks-media-downloader's sweeper deletes the
 	// files due (owner, 2026-11-10: tks deletes its own files).
 	SweepEvery time.Duration `koanf:"sweep_every"`
+	// SweepWorkers is how many batches of up to 1,000 files a pod deletes
+	// side by side; each holds one of its database connections.
+	SweepWorkers int `koanf:"sweep_workers"`
 }
 
 // MinMediaLifetime is the contract's shortest delete_after after a file
@@ -1645,6 +1648,9 @@ func (t TT) validate() []error {
 	}
 	if t.Content.Media.SweepEvery <= 0 {
 		errs = append(errs, errors.New("tt.content.media.sweep_every must be > 0"))
+	}
+	if t.Content.Media.SweepWorkers <= 0 {
+		errs = append(errs, errors.New("tt.content.media.sweep_workers must be > 0"))
 	}
 	if len(t.Content.Media.RequiredConsumers) == 0 || slices.Contains(t.Content.Media.RequiredConsumers, "") {
 		errs = append(errs, errors.New("tt.content.media.required_consumers must name at least one consumer (sb-analysis)"))
