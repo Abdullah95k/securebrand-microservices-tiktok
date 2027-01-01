@@ -447,10 +447,12 @@ func (p *Planner) TierGauges(ctx context.Context) error {
 	}
 	// An account counts from its admission: one still waiting for it has no
 	// check to miss (2026-12-27: 2,200 waiting hid the real cases for days).
+	// One never found has no record, but inactive_since.
 	var oldest float64
 	if err := p.DB.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM $1::timestamptz - min(coalesce(s.last_success_at, s.admitted_at))), 0)
 		FROM account_schedule s LEFT JOIN accounts a ON a.user_id = s.user_id
-		WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active'`, p.now()).Scan(&oldest); err != nil {
+		WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active' AND s.inactive_since IS NULL`,
+		p.now()).Scan(&oldest); err != nil {
 		return err
 	}
 	metrics.CheckOldest.Set(math.Max(oldest, 0))

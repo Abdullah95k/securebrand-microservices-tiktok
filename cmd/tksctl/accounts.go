@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +95,56 @@ func accountsImport(ctx context.Context, cfg *config.Config, args []string) (any
 		fmt.Fprintln(os.Stderr, "tksctl: this was the dry run of --disable-missing: nothing changed; add --confirm to apply it")
 	}
 	return rep, err
+}
+
+// accountsRetireUnfound runs `tksctl accounts retire-unfound` (runbook
+// docs/runbooks/tks-import.md#names-never-found):
+//
+//	accounts retire-unfound [--checks 3] [--min-age 72h] [--list FILE] [--apply]
+//
+// It counts the monitored accounts TikTok never showed, and switches their
+// checks off with --apply. The names go to FILE alone (a new file, readable
+// by its owner), never to the output, which ends up in logs.
+func accountsRetireUnfound(ctx context.Context, cfg *config.Config, args []string) (any, error) {
+	fs := flag.NewFlagSet("accounts retire-unfound", flag.ExitOnError)
+	checks := fs.Int("checks", 3, "how many checks in a row must have found no such account")
+	age := fs.Duration("min-age", 72*time.Hour, "how long ago the first of them was, at least")
+	list := fs.String("list", "", "write the accounts to this new file (CSV: account, not found since, checks)")
+	apply := fs.Bool("apply", false, "switch their checks off (without, they are only counted)")
+	_ = fs.Parse(args)
+	db, err := ttstore.OpenConfig(ctx, cfg.Postgres, 2)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	o := accounts.RetireOptions{Checks: *checks, MinAge: *age, Apply: *apply, Now: time.Now()}
+	if *list != "" {
+		o.Record = func(found []accounts.Unfound) error { return writeUnfound(*list, found) }
+	}
+	found, err := accounts.RetireUnfound(ctx, db, o)
+	if err != nil {
+		return nil, err
+	}
+	off := 0
+	if *apply {
+		off = len(found)
+	}
+	return map[string]any{"unfound": len(found), "switched_off": off, "applied": *apply}, nil
+}
+
+func writeUnfound(path string, found []accounts.Unfound) (err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // the operator's own file
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	w := csv.NewWriter(f)
+	_ = w.Write([]string{"account", "not_found_since", "checks"})
+	for _, u := range found {
+		_ = w.Write([]string{strings.TrimPrefix(u.Ref, "u:"), u.Since.UTC().Format(time.RFC3339), strconv.Itoa(u.Checks)})
+	}
+	w.Flush()
+	return w.Error()
 }
 
 // clientByName finds a live API client by name.
