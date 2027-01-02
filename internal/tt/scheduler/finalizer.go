@@ -593,7 +593,7 @@ func (f *Finalizer) schedule(ctx context.Context, jid uuid.UUID, final, mode str
 	_ = json.Unmarshal(params, &p)
 	walks := map[string]time.Time{}
 	if ok && listRead {
-		walks = WalksDone(f.Cfg.TT.Freshness.MetricsWalks, mode, p.Walk, f.now())
+		walks = WalksDone(scheduledWalks(f.Cfg), mode, p.Walk, f.now())
 	}
 	wb, _ := json.Marshal(walks)
 	var uid *int64

@@ -260,6 +260,7 @@ paths:
                 - type: object
                   properties:
                     options: {$ref: '#/components/schemas/CrawlOptions'}
+                    important: {type: boolean, description: "Sets or takes away the mark that keeps the account followed fully; any registered client may"}
       responses:
         "204": {description: Updated}
         "404": {$ref: '#/components/responses/Problem'}
@@ -750,6 +751,7 @@ components:
         schedule: {$ref: '#/components/schemas/ScheduleRequest'}
         options: {$ref: '#/components/schemas/CrawlOptions'}
         labels: {type: array, items: {type: string}, description: "The caller's labels (1 to 64 characters, no spaces or commas)"}
+        important: {type: boolean, description: "true: the account is always followed fully, never lightly (tt.light); false takes the mark away; absent leaves it"}
     Source:
       type: object
       properties:
@@ -801,6 +803,8 @@ components:
         queued: {type: boolean, description: The first read waits for paced admission}
         admitted_at: {type: string, format: date-time}
         inactive_since: {type: string, format: date-time, description: "Found private, banned or gone since (lighter checks: tt.freshness.inactive)"}
+        important: {type: boolean, description: "Marked to be followed fully always"}
+        following: {type: string, enum: [full, light], description: "How the account is followed (tt.light; in record mode, how it would be); absent until worked out"}
     JobStatus:
       type: string
       enum: [running, cancelling, finalizing, completed, partial, failed, cancelled]

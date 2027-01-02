@@ -278,7 +278,7 @@ func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, src
 			return queued, err
 		}
 		if !include || !d.Cfg.TT.Media.KindOn(kindName(m.Kind)) || !wanted(m, lim.GetVideoPolicy(), hasHD[m.GetPostId()]) ||
-			d.tooOld(m) {
+			d.tooOld(m, light(lim)) {
 			continue
 		}
 		mt := task.NewMedia(t.JobId, m)
@@ -326,9 +326,13 @@ func (d *Deps) commentWindows(ctx context.Context, userID int64) []config.Commen
 }
 
 // tooOld says a media file's post is past tt.media.max_age (its age by the
-// post id's time, T8); media of no post (avatars) is never too old.
-func (d *Deps) tooOld(m *ttv1.Media) bool {
+// post id's time, T8), or a lightly followed account's past
+// tt.light.media_max_age; media of no post (avatars) is never too old.
+func (d *Deps) tooOld(m *ttv1.Media, light bool) bool {
 	limit := d.Cfg.TT.Media.MaxAge
+	if l := d.Cfg.TT.Light.MediaMaxAge; light && l > 0 && (limit <= 0 || l < limit) {
+		limit = l
+	}
 	if limit <= 0 || m.GetPostId() <= 0 {
 		return false
 	}

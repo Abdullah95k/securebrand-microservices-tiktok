@@ -60,6 +60,14 @@ enum VideoPolicy {
   VIDEO_POLICY_HD = 4;
 }
 
+// Following is how an account's scheduled jobs follow it (tt.light).
+enum Following {
+  FOLLOWING_UNSPECIFIED = 0; // fully
+  FOLLOWING_LIGHT = 1;
+  // Fully; what light following would leave out is counted.
+  FOLLOWING_LIGHT_RECORD = 2;
+}
+
 // Limits keeps fbs's fields and numbers.
 message Limits {
   int64 max_age_seconds = 1;
@@ -71,6 +79,7 @@ message Limits {
   bool include_media = 7;
   VideoPolicy video_policy = 8;
   bool include_comment_media = 9;
+  Following following = 10;
 }
 
 message AccountScope {

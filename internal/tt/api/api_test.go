@@ -468,6 +468,22 @@ func TestRegistrations(t *testing.T) {
 	e.want(204, "b", "PATCH", "/accounts/fresh_one", map[string]any{"interval_minutes": 45}, nil)
 	e.want(403, "pii", "PATCH", "/accounts/fresh_one", map[string]any{"enabled": true}, nil)
 	e.want(204, "admin", "PATCH", "/accounts/fresh_one", map[string]any{"interval_minutes": 165, "options": map[string]any{"max_age_days": 30}}, nil)
+	// The important mark: any registered client sets it and takes it away,
+	// and a registration without it leaves it.
+	important := func(step string, want bool) {
+		t.Helper()
+		e.want(201, "a", "POST", "/accounts", map[string]any{"account": "fresh_one"}, &reg)
+		if reg.Schedule["important"] != want {
+			t.Errorf("%s: important %v, want %v", step, reg.Schedule["important"], want)
+		}
+	}
+	important("never marked", false)
+	e.want(201, "a", "POST", "/accounts", map[string]any{"account": "fresh_one", "important": true}, nil)
+	important("marked at registration", true)
+	e.want(204, "b", "PATCH", "/accounts/fresh_one", map[string]any{"important": false}, nil)
+	important("taken away", false)
+	e.want(204, "b", "PATCH", "/accounts/fresh_one", map[string]any{"important": true}, nil)
+	important("marked later", true)
 	var got struct {
 		Schedule map[string]any `json:"schedule"`
 	}

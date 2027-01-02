@@ -49,6 +49,8 @@ type harness struct {
 	redeliver bool
 	// runComments runs post and thread tasks through the worker.
 	runComments bool
+	// following is every check's (tt.light).
+	following tkstaskv1.Following
 
 	mu   sync.Mutex
 	recs map[string][]*kgo.Record // by topic, without the prefix
@@ -134,6 +136,7 @@ func (h *harness) check(job string, mode commonv1.CrawlMode, sc *tkstaskv1.Accou
 	h.t.Helper()
 	ctx := context.Background()
 	lim := task.DefaultLimits(h.d.Cfg.Limits, h.d.Cfg.TT, mode == commonv1.CrawlMode_CRAWL_MODE_FULL)
+	lim.Following = h.following
 	lane := tkstaskv1.Lane_LANE_P1
 	if mode == commonv1.CrawlMode_CRAWL_MODE_FULL {
 		lane = tkstaskv1.Lane_LANE_P2

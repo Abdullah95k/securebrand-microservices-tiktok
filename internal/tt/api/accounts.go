@@ -159,6 +159,8 @@ type registerReq struct {
 	Options *CrawlOptions `json:"options,omitempty"`
 	// Labels are the client's own (list:banks): added, never removed here.
 	Labels []string `json:"labels,omitempty"`
+	// Important: always followed fully (tt.light); absent leaves it as it is.
+	Important *bool `json:"important,omitempty"`
 }
 
 // registerAccount puts an account on the schedule (accounts.Register). A
@@ -208,7 +210,7 @@ func (s *Server) registerAccount(w http.ResponseWriter, r *http.Request) {
 	res, err := accounts.Register(ctx, s.DB, accounts.Registration{ClientID: c.ID, Ref: ref, How: accounts.HowAPI,
 		Origin: accounts.OriginOwner, Priority: accounts.PriorityOwner, Interval: iv,
 		DefaultInterval: s.Cfg.TT.Freshness.ListInterval, Enabled: req.Schedule == nil || req.Schedule.Enabled == nil || *req.Schedule.Enabled,
-		Options: optsJSON, MaxAgeDays: opts.MaxAgeDays, MaxPosts: opts.MaxPosts, Labels: req.Labels, Now: s.now()})
+		Options: optsJSON, MaxAgeDays: opts.MaxAgeDays, MaxPosts: opts.MaxPosts, Labels: req.Labels, Important: req.Important, Now: s.now()})
 	if errors.Is(err, accounts.ErrUnknownID) {
 		problem(w, http.StatusUnprocessableEntity, "unknown account", err.Error())
 		return
@@ -246,16 +248,21 @@ type scheduleView struct {
 	Queued        bool       `json:"queued"`
 	AdmittedAt    *time.Time `json:"admitted_at,omitempty"`
 	InactiveSince *time.Time `json:"inactive_since,omitempty"`
+	// Important: marked to be followed fully always. Following is full or
+	// light (tt.light), absent until it is worked out.
+	Important bool    `json:"important"`
+	Following *string `json:"following,omitempty"`
 }
 
 const scheduleColumns = `s.account_ref, s.user_id, s.enabled, s.interval_seconds, s.next_run_at, s.last_run_at, s.last_success_at,
 	s.options, s.consecutive_failures, s.posts_per_day, s.last_post_at, s.walks, s.last_job_id::text, s.origin,
-	s.admitted_at IS NULL AND s.enabled, s.admitted_at, s.inactive_since`
+	s.admitted_at IS NULL AND s.enabled, s.admitted_at, s.inactive_since,
+	s.important, s.following`
 
 func (v *scheduleView) dest() []any {
 	return []any{&v.AccountRef, &v.UserID, &v.Enabled, &v.IntervalSeconds, &v.NextRunAt, &v.LastRunAt, &v.LastSuccessAt,
 		&v.Options, &v.Failures, &v.PostsPerDay, &v.LastPostAt, &v.Walks, &v.LastJobID, &v.Origin, &v.Queued, &v.AdmittedAt,
-		&v.InactiveSince}
+		&v.InactiveSince, &v.Important, &v.Following}
 }
 
 func scanSchedule(row pgx.Row) (scheduleView, error) {
@@ -398,6 +405,8 @@ func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
 type updateReq struct {
 	scheduleReq
 	Options *CrawlOptions `json:"options,omitempty"`
+	// Important as at registration; any registered client may set or clear it.
+	Important *bool `json:"important,omitempty"`
 }
 
 // updateAccount changes an account's schedule. The schedule is shared by
@@ -476,8 +485,9 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.DB.Exec(ctx, `UPDATE account_schedule SET enabled = coalesce($2, enabled),
 			interval_seconds = coalesce($3, interval_seconds), options = coalesce($4, options),
 			max_age_days = CASE WHEN $4::jsonb IS NULL THEN max_age_days ELSE $5 END,
-			max_posts = CASE WHEN $4::jsonb IS NULL THEN max_posts ELSE $6 END
-		WHERE account_ref = $1`, schedRef, req.Enabled, interval, opts, maxAge, maxPosts); err != nil {
+			max_posts = CASE WHEN $4::jsonb IS NULL THEN max_posts ELSE $6 END,
+			important = coalesce($7, important)
+		WHERE account_ref = $1`, schedRef, req.Enabled, interval, opts, maxAge, maxPosts, req.Important); err != nil {
 		serverError(w, err)
 		return
 	}

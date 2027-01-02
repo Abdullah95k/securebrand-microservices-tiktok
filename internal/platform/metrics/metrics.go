@@ -241,7 +241,7 @@ var (
 	DiscoverDue       = gaugeVec("discover_targets_due", "tks discovery targets due to be read and not yet claimed, by source (leader scheduler).", "source")
 	// tks's delay before a new post is stored (build brief §8 A2): the
 	// buckets hold the targets (median 1.5 h, 99 % in 3 h, 99.9 % in 6 h).
-	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh), at most 7 days after its createTime; backfills are not counted.",
+	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh), at most 7 days after its createTime; backfills are not counted, nor lightly followed accounts checked every tt.light.quiet_list_interval.",
 		[]float64{300, 900, 1800, 3600, 5400, 7200, 9000, 10800, 14400, 21600, 43200, 86400}, "mode")
 	OldPostsFound = counterVec("old_posts_found_total", "Posts first stored by a scheduled check (incremental) or a metrics walk (refresh) more than 7 days after their createTime: made public again, or missed by the backfill. Not new posts, so not in post_store_delay_seconds.", "mode")
 	// HOT accounts, the ones clients watch (owner D-088, tt.hot).
@@ -250,18 +250,22 @@ var (
 	HotReadRequests   = counterVec("account_read_requests_total", "Requests sent by finished scheduled checks, walks and backfills while tt.hot is on, for HOT accounts and the rest.", "accounts")
 	HotPostStoreDelay = histVec("hot_post_store_delay_seconds", "Like post_store_delay_seconds while tt.hot is on, for HOT accounts and the rest: a HOT account's post should be stored within an hour.",
 		[]float64{300, 900, 1800, 2700, 3600, 5400, 7200, 10800, 21600, 43200, 86400}, "accounts")
-	AccountsByTier    = gaugeVec("accounts_by_tier", "tks monitored accounts by scheduling tier, set from the account score (scheduler.score; leader scheduler).", "tier")
-	ScheduledAccounts = gaugeVec("scheduled_accounts", "tks accounts on the schedule, by account status (active, private, unavailable, banned, unknown).", "status")
-	PostRefreshes     = counterVec("post_refreshes_total", "Post comment refreshes dispatched, by kind (refresh, recrawl).", "kind")
-	BreakerState      = gaugeVec("breaker_state", "Circuit breaker state (0 closed, 1 half-open, 2 open).", "name")
-	QueryShortCircuit = counterVec("tt_query_short_circuit_total", "Requests not sent because the query's breaker is open.", "query")
-	SchedulerLeader   = gauge("scheduler_leader", "1 on the scheduler pod that holds the leader lock.")
-	AIMDCeiling       = gauge("aimd_ceiling_rps", "Fleet-wide Facebook request ceiling set by AIMD.")
-	AIMDAdjustments   = counterVec("aimd_adjustments_total", "AIMD ceiling changes by direction.", "direction")
-	FleetRPS          = gauge("fleet_rps", "Facebook GraphQL responses per second across the fleet (last AIMD window).")
-	BudgetUsed        = gaugeVec("budget_used", "Facebook traffic used today (UTC), by kind (requests, bytes) and lane.", "kind", "lane")
-	BudgetProjected   = gaugeVec("budget_projected", "Facebook traffic projected by the end of the day, by kind.", "kind")
-	BudgetLimit       = gaugeVec("budget_limit", "Daily traffic budget by kind (0 = none).", "kind")
+	AccountsByTier      = gaugeVec("accounts_by_tier", "tks monitored accounts by scheduling tier, set from the account score (scheduler.score; leader scheduler).", "tier")
+	AccountsByFollowing = gaugeVec("accounts_by_following", "tks monitored accounts by how they are followed (tt.light): full, light, or not yet worked out (unknown); in record mode how they would be (leader scheduler).", "level")
+	ImportantAccounts   = gauge("important_accounts", "tks monitored accounts marked important, always followed fully (leader scheduler).")
+	FollowingChanges    = counterVec("following_changes_total", "Accounts whose following changed (tt.light), by what to: full, light.", "to")
+	LightLeftOut        = counterVec("light_left_out_total", "What light following leaves out. Comments past the top ones (comment), in mode record and on; in mode record only, what would be left out: reads of posts with few comments (small_post), reads at other times than its looks (look), reply threads, whole or past their first page (thread), metrics walks (walk), profile pages (page).", "what")
+	ScheduledAccounts   = gaugeVec("scheduled_accounts", "tks accounts on the schedule, by account status (active, private, unavailable, banned, unknown).", "status")
+	PostRefreshes       = counterVec("post_refreshes_total", "Post comment refreshes dispatched, by kind (refresh, recrawl).", "kind")
+	BreakerState        = gaugeVec("breaker_state", "Circuit breaker state (0 closed, 1 half-open, 2 open).", "name")
+	QueryShortCircuit   = counterVec("tt_query_short_circuit_total", "Requests not sent because the query's breaker is open.", "query")
+	SchedulerLeader     = gauge("scheduler_leader", "1 on the scheduler pod that holds the leader lock.")
+	AIMDCeiling         = gauge("aimd_ceiling_rps", "Fleet-wide Facebook request ceiling set by AIMD.")
+	AIMDAdjustments     = counterVec("aimd_adjustments_total", "AIMD ceiling changes by direction.", "direction")
+	FleetRPS            = gauge("fleet_rps", "Facebook GraphQL responses per second across the fleet (last AIMD window).")
+	BudgetUsed          = gaugeVec("budget_used", "Facebook traffic used today (UTC), by kind (requests, bytes) and lane.", "kind", "lane")
+	BudgetProjected     = gaugeVec("budget_projected", "Facebook traffic projected by the end of the day, by kind.", "kind")
+	BudgetLimit         = gaugeVec("budget_limit", "Daily traffic budget by kind (0 = none).", "kind")
 	// tks's cost (build brief §8 A5; internal/tt/cost), priced by the leader
 	// over the last 24 hours.
 	CostPerAccount = gauge("cost_per_account_usd", "tks's cost per account a day in USD over the last 24 hours (0 without accounts).")

@@ -251,6 +251,13 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 			})
 		})
 	}
+	if l := cfg.TT.Light; l.Mode != config.LightOff {
+		// Who is followed fully and who lightly (owner D-232).
+		levels := &scheduler.Levels{DB: db, Cfg: cfg}
+		loops = append(loops, func(ctx context.Context) error {
+			return sharedsched.Every(ctx, "light-following", l.Every, levels.Tick)
+		})
+	}
 	// A5: the last 24 hours priced (tks_cost_per_account_usd); over the
 	// owner's budget per account, backfills pause and checks go on.
 	meter := &cost.Meter{DB: db, RDB: rdb, NS: cfg.Kafka.TopicPrefix, Cfg: cfg}
