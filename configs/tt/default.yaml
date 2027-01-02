@@ -83,6 +83,21 @@ tt:
       interval: 0s
       backoff: 0s
       max_backoff: 0s
+    # The second group of addresses, shared with strangers (platform D-233;
+    # runbook tks-shared-addresses.md): how many of the file's addresses are
+    # used (0: none; more than there are: all), and the work that goes
+    # through them and waits for them (entry, hashtag). The group rests when
+    # more than max_walled of at least min_answers in an hour are walls, and
+    # is off after off_after rests in a week (tksctl shared-addresses on).
+    shared:
+      addresses: 0
+      file: ""
+      work: [entry]
+      max_walled: 0.10
+      min_answers: 50
+      rest: 6h
+      off_after: 3
+      walled_wait: 24h
   query_breaker:
     window: 5m
     min_events: 20

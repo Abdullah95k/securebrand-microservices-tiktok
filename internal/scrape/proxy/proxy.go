@@ -44,6 +44,10 @@ type Endpoint struct {
 	// and backs off after a walled page load (owner D-027, the 2026-11-07
 	// STOP's fix). Empty otherwise.
 	Gate string
+	// Apart marks an exit of the shared addresses (config.SharedExits):
+	// what TikTok answers there says nothing about the other exits, so it
+	// moves none of the fleet's brakes.
+	Apart bool
 }
 
 // gateKey is the page-load gate ep's page loads go through ("" for none).
@@ -86,6 +90,9 @@ type Pool struct {
 	routing  map[string][]string
 	breakers *breaker.Set
 	pages    *pageGate
+	// Apart, when set, receives every answer on an exit marked Apart, for
+	// the group's own brake.
+	Apart func(c detect.Class, pageLoad bool)
 }
 
 // New builds a pool from config. A "direct" tier always exists.
@@ -102,7 +109,7 @@ func New(cfg config.Proxy) (*Pool, error) {
 			if len(t.Endpoints) == 0 {
 				return nil, fmt.Errorf("proxy: tier %s has no endpoints", t.Name)
 			}
-			sl := &staticList{name: t.Name, endpoints: t.Endpoints, country: t.Country}
+			sl := &staticList{name: t.Name, endpoints: t.Endpoints, country: t.Country, apart: t.Name == config.SharedTier}
 			urls := make([]*url.URL, len(t.Endpoints))
 			for i, e := range t.Endpoints {
 				// Never echo the value: it holds the proxy's credentials.
@@ -333,6 +340,7 @@ func (p *Pool) IsOpen(ep Endpoint) bool { return ep.Bucket != "" && p.breakers.I
 // Observe records a GraphQL response class for ep's bucket. Blocks and
 // transport failures count against it.
 func (p *Pool) Observe(ep Endpoint, c detect.Class) {
+	p.observeApart(ep, c, false)
 	if ep.Bucket == "" {
 		return
 	}
@@ -347,6 +355,7 @@ func (p *Pool) Observe(ep Endpoint, c detect.Class) {
 // counts against both. Only a page that loads resets the pause; other
 // outcomes (no tokens, a missing page) leave it as it is.
 func (p *Pool) ObservePageLoad(ep Endpoint, c detect.Class) {
+	p.observeApart(ep, c, true)
 	switch {
 	case c.Blocking() || c == detect.Transport:
 		p.pages.observe(ep.gateKey(), pageFailed)
@@ -356,6 +365,30 @@ func (p *Pool) ObservePageLoad(ep Endpoint, c detect.Class) {
 	if c == detect.Transport && ep.Bucket != "" {
 		p.breakers.Observe(ep.Bucket, true)
 	}
+}
+
+func (p *Pool) observeApart(ep Endpoint, c detect.Class, pageLoad bool) {
+	if ep.Apart && p.Apart != nil {
+		p.Apart(c, pageLoad)
+	}
+}
+
+// Any returns one of the exits default work uses, in turn: where tks-signer
+// opens a page that signs for an exit it does not have itself.
+func (p *Pool) Any() (Endpoint, bool) {
+	for _, t := range p.routing["default"] {
+		switch t := p.tiers[t].(type) {
+		case *staticList:
+			ep, err := t.Next(func(e Endpoint) bool { return !p.IsOpen(e) })
+			if err != nil {
+				return t.endpoint(0), true
+			}
+			return ep, true
+		case direct:
+			return Endpoint{Tier: t.name}, true
+		}
+	}
+	return Endpoint{}, false
 }
 
 // Resume returns the endpoint of exit on tier, to rebuild there a session
@@ -465,6 +498,7 @@ type staticList struct {
 	exits     []string // parallel to endpoints: tier|host:port
 	country   string
 	next      atomic.Uint64
+	apart     bool
 	old       atomic.Uint64 // sessions resumed by a name their exits shared
 }
 
@@ -486,7 +520,7 @@ func (s *staticList) Next(allow func(Endpoint) bool) (Endpoint, error) {
 }
 
 func (s *staticList) endpoint(i int) Endpoint {
-	return Endpoint{Tier: s.name, URL: s.endpoints[i], Country: s.country, Bucket: s.buckets[i], Exit: s.exits[i]}
+	return Endpoint{Tier: s.name, URL: s.endpoints[i], Country: s.country, Bucket: s.buckets[i], Exit: s.exits[i], Apart: s.apart}
 }
 
 // gateway is a rotating residential gateway: the exit IP is chosen by the

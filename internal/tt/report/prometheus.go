@@ -102,7 +102,7 @@ func ReadTraffic(ctx context.Context, p Prometheus, w Window) (*Traffic, error) 
 		name, expr string
 		into       *[]Count
 	}{
-		{"requests", "sum by (query, class) (increase(tks_tt_requests_total" + sel("") + r + "))", &t.Requests},
+		{"requests", "sum by (query, class) (increase(tks_tt_requests_total" + sel(`tier!="shared"`) + r + "))", &t.Requests},
 		{"signatures", "sum by (result) (increase(tks_signer_signs_total" + sel("") + r + "))", &t.Signs},
 		{"signed calls", "sum by (result) (increase(tks_signed_calls_total" + sel("") + r + "))", &scratch},
 	}

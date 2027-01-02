@@ -35,6 +35,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/session"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/parse"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/shared"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/task"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/topics"
 )
@@ -52,8 +53,10 @@ type Deps struct {
 	Ckpt     *checkpoint.Store
 	// DB is schema tt (tt.crawl_cursors: the list watermarks); nil reads
 	// every account as never checked.
-	DB  *pgxpool.Pool
-	Now func() time.Time
+	DB *pgxpool.Pool
+	// Shared is the shared addresses' brake (nil: none; tt.proxy.shared).
+	Shared *shared.Guard
+	Now    func() time.Time
 }
 
 func (d *Deps) now() time.Time {
@@ -136,6 +139,40 @@ func (d *Deps) identity(ctx context.Context, class string, stalls uint32) (*sess
 	return d.Pool.Acquire(ctx, d.tierFor(class, stalls))
 }
 
+// Why work given to the shared addresses did not read (a job's counters;
+// discovery.Discoverer.Decide reads them).
+const (
+	sharedWalled = "shared_walled" // TikTok walled it: not asked again over another address
+	sharedWaits  = "shared_waits"  // the group rests, is off or is not there
+)
+
+// shared reports whether work goes through the shared addresses
+// (tt.proxy.shared), and if so whether it can now: when the group rests, is
+// off or is missing, the work waits; it never moves to the other exits.
+func (d *Deps) shared(ctx context.Context, work string) (yes, ready bool) {
+	if !d.Cfg.TT.Proxy.Shared.Takes(work) {
+		return false, false
+	}
+	return true, d.Proxies.Has(config.SharedTier) && (d.Shared == nil || d.Shared.IsOpen(ctx))
+}
+
+// sharedOutcome ends a task that met a wall on a shared address, instead
+// of trying it again on the next one. With the query's own breaker open
+// nothing was sent: it waits.
+func sharedOutcome(out Outcome, c map[string]int64) Outcome {
+	switch {
+	case out.Result != Retry:
+		return out
+	case c["short_circuits"] > 0:
+		c[sharedWaits] = 1
+	case c["blocked"] > 0 || c["drift"] > 0:
+		c[sharedWalled] = 1
+	default:
+		return out
+	}
+	return done(c)
+}
+
 // tierFor picks the tier for a task's next attempt: cheapest first,
 // escalating one tier per stall and skipping tiers whose exits are all
 // cooling down (internal/crawl/stage's rule).
@@ -154,13 +191,13 @@ func (d *Deps) tierFor(class string, stalls uint32) string {
 }
 
 // observeLoad reports a page load to the traffic budget and AIMD.
-func (d *Deps) observeLoad(pl *session.PageLoad, err error, lane tkstaskv1.Lane) {
+func (d *Deps) observeLoad(id *session.Identity, pl *session.PageLoad, err error, lane tkstaskv1.Lane) {
 	if d.Client == nil || d.Client.Outcomes == nil {
 		return
 	}
 	switch {
 	case pl != nil:
-		d.Client.Outcomes.Observe(pl.Class, topics.LaneName(lane), pl.Bytes)
+		d.Client.Outcomes.Observe(graphql.OutcomeClass(id, pl.Class), topics.LaneName(lane), pl.Bytes)
 	case err != nil:
 		d.Client.Outcomes.Observe(detect.Transport, topics.LaneName(lane), 0)
 	}

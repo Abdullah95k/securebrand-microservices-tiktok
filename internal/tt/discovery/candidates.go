@@ -293,11 +293,23 @@ func (d *Discoverer) decide(ctx context.Context, tx pgx.Tx, c candidate, e Entry
 			WHERE account_ref = $1`, c.ref)
 		return StatePending, err
 	}
+	read := e.Counters["entry_read"] > 0
+	if walled, waits := e.Counters["shared_walled"] > 0, e.Counters["shared_waits"] > 0; !read && (walled || waits) {
+		// The shared addresses' doing (tt.proxy.shared), not the account's:
+		// no attempt is counted. Walled, it waits long enough that nobody
+		// asks for it again over another address to get round the wall.
+		wait := sharedRetry
+		if walled {
+			wait = d.Cfg.TT.Proxy.Shared.WalledWait
+		}
+		_, err := tx.Exec(ctx, `UPDATE discovery_candidates SET state = 'pending', job_id = NULL, next_check_at = $2, updated_at = now()
+			WHERE account_ref = $1`, c.ref, now.Add(wait))
+		return StatePending, err
+	}
 	acc, err := storedAccount(ctx, tx, c)
 	if err != nil {
 		return "", err
 	}
-	read := e.Counters["entry_read"] > 0
 	var reason string
 	switch {
 	case acc != nil && acc.status == "private", e.Counters["accounts_private"] > 0:
@@ -352,6 +364,10 @@ func (d *Discoverer) decide(ctx context.Context, tx pgx.Tx, c candidate, e Entry
 		c.ref, state, r.Score, ev, len(posts), newest, now, uid, comments, views)
 	return state, err
 }
+
+// sharedRetry is how soon a check that found the shared addresses resting
+// or missing is made again.
+const sharedRetry = time.Hour
 
 func intp(v int) *int { return &v }
 
@@ -500,7 +516,7 @@ func (d *Discoverer) Claim(ctx context.Context, n int) ([]Claimed, error) {
 		return nil, nil
 	}
 	rows, err := d.DB.Query(ctx, `UPDATE discovery_candidates c SET state = 'checking', queued_at = $2, updated_at = now()
-		FROM (SELECT account_ref FROM discovery_candidates WHERE state = 'pending'
+		FROM (SELECT account_ref FROM discovery_candidates WHERE state = 'pending' AND (next_check_at IS NULL OR next_check_at <= $2)
 			ORDER BY analysis_score DESC NULLS LAST, score DESC NULLS LAST, seen DESC, first_seen_at, account_ref
 			LIMIT $1 FOR UPDATE SKIP LOCKED) p
 		WHERE c.account_ref = p.account_ref RETURNING c.account_ref, coalesce(c.user_id, 0), coalesce(c.username, '')`, n, d.now())

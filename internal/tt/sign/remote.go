@@ -60,6 +60,10 @@ type SignRequest struct {
 
 	// Avoid is the page a retry avoids (graphql.SignRetry).
 	Avoid PageID `json:"avoid,omitempty"`
+	// Apart: the exit is a shared address, which tks-signer does not have
+	// and must not open pages on: any of its own does (a signature covers
+	// the query, not the exit: T27).
+	Apart bool `json:"apart,omitempty"`
 }
 
 // SignResponse is the signed URL, or why there is none. By is the address
@@ -113,6 +117,9 @@ func (s *Server) sign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ep, ok := s.Proxies.Endpoint(req.Tier, req.Exit, req.Session)
+	if req.Apart {
+		ep, ok = s.Proxies.Any()
+	}
 	if !ok {
 		// The callers' proxy file and this one differ: the page would open
 		// on an exit the identity does not use.
@@ -199,7 +206,7 @@ const (
 func (c *Remote) SignURL(ctx context.Context, id *session.Identity, query, rawURL, referer string) (string, error) {
 	req := SignRequest{Query: query, URL: rawURL, Referer: referer,
 		UserAgent: id.FP.UserAgent, SecChUa: id.FP.SecChUa, SecChUaMobile: id.FP.SecChUaMobile, SecChUaPlatform: id.FP.SecChUaPlatform,
-		Tier: id.Endpoint.Tier, Exit: id.Endpoint.Exit, Session: id.Endpoint.SessionID,
+		Tier: id.Endpoint.Tier, Exit: id.Endpoint.Exit, Session: id.Endpoint.SessionID, Apart: id.Endpoint.Apart,
 		Avoid: Noted(graphql.SignRetryFrom(ctx))}
 	if req.Exit != "" {
 		req.Session = "" // a static exit is named by its exit alone

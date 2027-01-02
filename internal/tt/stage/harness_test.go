@@ -21,7 +21,6 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/fakett"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/kafka"
-	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/proxy"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/task"
@@ -107,12 +106,8 @@ func newHarness(t *testing.T, o tttest.Options) *harness {
 		}
 		_, _ = kadm.NewClient(prod.Client()).DeleteTopics(context.Background(), names...)
 	})
-	proxies, err := proxy.New(config.Proxy{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	now := func() time.Time { return env.World.Now }
-	d := &Deps{Cfg: cfg, Pool: env.Pool, Proxies: proxies, Loader: env.Loader, Client: env.Client,
+	d := &Deps{Cfg: cfg, Pool: env.Pool, Proxies: env.Proxies, Loader: env.Loader, Client: env.Client,
 		Emit:     &emit.Emitter{Producer: prod, HMACKey: []byte("tks-test-secret"), Now: now},
 		Producer: prod, Jobs: jobs.New(rdb), Ckpt: checkpoint.New(rdb), DB: db, Now: now}
 	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeRegex(), kgo.ConsumeTopics("^"+regexp.QuoteMeta(prefix)+".*"),
@@ -126,6 +121,7 @@ func newHarness(t *testing.T, o tttest.Options) *harness {
 		Stages: map[tkstaskv1.Kind]Stage{tkstaskv1.Kind_KIND_ACCOUNT: &AccountStage{D: d, SoftPause: 10 * time.Millisecond},
 			tkstaskv1.Kind_KIND_POST: &PostStage{D: d}, tkstaskv1.Kind_KIND_THREAD: &ThreadStage{D: d},
 			tkstaskv1.Kind_KIND_FOLLOWS:  &FollowsStage{D: d, SoftPause: 10 * time.Millisecond},
+			tkstaskv1.Kind_KIND_ENTRY:    &EntryStage{A: &AccountStage{D: d, SoftPause: 10 * time.Millisecond}},
 			tkstaskv1.Kind_KIND_DISCOVER: &DiscoverStage{D: d, SoftPause: 10 * time.Millisecond}}}
 	return h
 }

@@ -315,7 +315,7 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 		v.stopped = true
 		return VanishDeferred
 	}
-	d.observeLoad(pl, err, t.Lane)
+	d.observeLoad(id, pl, err, t.Lane)
 	c["requests"]++
 	if pl != nil {
 		c["wire_bytes"] += pl.Bytes

@@ -10,6 +10,7 @@ import (
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/detect"
@@ -116,6 +117,22 @@ type pageRead struct {
 }
 
 func (s *DiscoverStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
+	if t.GetDiscover().GetSource() == DiscoverHashtag {
+		if yes, ready := s.D.shared(ctx, config.SharedHashtag); yes {
+			if !ready {
+				// The target is due again after tt.discovery.pages.retry_after.
+				metrics.DiscoverPages.WithLabelValues(DiscoverHashtag, "waits").Inc()
+				return done(map[string]int64{sharedWaits: 1})
+			}
+			out := s.run(ctx, t, config.SharedTier)
+			return sharedOutcome(out, out.Counters)
+		}
+	}
+	return s.run(ctx, t, t.GetDiscover().GetTier())
+}
+
+// run reads the target on tier ("": the list class's).
+func (s *DiscoverStage) run(ctx context.Context, t *tkstaskv1.Task, tier string) Outcome {
 	d := s.D
 	started := time.Now()
 	sc := t.GetDiscover()
@@ -156,8 +173,8 @@ func (s *DiscoverStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	}
 	var id *session.Identity
 	var err error
-	if sc.Tier != "" {
-		id, err = d.Pool.Acquire(ctx, sc.Tier)
+	if tier != "" {
+		id, err = d.Pool.Acquire(ctx, tier)
 	} else {
 		id, err = d.identity(ctx, "list", t.Stalls)
 	}

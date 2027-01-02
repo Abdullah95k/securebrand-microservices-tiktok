@@ -60,7 +60,11 @@ func (s *Discovery) pages(ctx context.Context) error {
 			return err
 		}
 		if len(boot) > 0 {
-			targets, err := s.claimCapped(ctx, sources, n)
+			claim := slices.Clone(sources)
+			if s.waits(ctx, config.SharedHashtag) {
+				claim = slices.DeleteFunc(claim, func(src string) bool { return src == discovery.SourceHashtag })
+			}
+			targets, err := s.claimCapped(ctx, claim, n)
 			if err != nil {
 				return err
 			}

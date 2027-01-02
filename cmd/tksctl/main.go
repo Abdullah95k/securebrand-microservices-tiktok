@@ -47,6 +47,7 @@ commands:
   comments recheck [--min-comments 100] [--below 0.8] [--per-account 4] [--max 40] [--apply]   (counts only without --apply)
   report [--from "YYYY-MM-DD HH:MM"] [--to ...] [--hours 24] [--prometheus URL] [--check] [--json]   (Iraq time)
   stop --reason R | start
+  shared-addresses status | on
   content export [--since 2026-11-07T00:00:00Z|24h] [--batch N] [--idle D]
   backup run | backup list | backup restore --target-database DB [--key KEY|latest]   [--bucket B] [--prefix P]`)
 	os.Exit(2)
@@ -127,6 +128,8 @@ func main() {
 		out, err = runReport(ctx, cfg, rest)
 	case "stop ":
 		out, err = runStop(ctx, cfg, rest)
+	case "shared-addresses status", "shared-addresses on":
+		out, err = runShared(ctx, cfg, args[1] == "on")
 	case "start ":
 		out, err = runStart(ctx, cfg)
 	case "content export":

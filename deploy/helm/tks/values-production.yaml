@@ -305,6 +305,12 @@ config:
       storage_gb_month_usd: 0.10
       budget_per_account_usd: 0.0019
 
+# The shared addresses (platform D-233): Secret proxies-shared. None is used
+# until config.tt.proxy.shared.addresses is set (10 for the first day);
+# config.tt.proxy.shared.file is the mounted Secret's key.
+sharedAddresses:
+  existingSecret: proxies-shared
+
 # The platform's keyword list (owner D-027): Secret keyword-list, key
 # keywords.tsv, on the scheduler at /etc/tks-keywords/keywords.tsv.
 keywordList:

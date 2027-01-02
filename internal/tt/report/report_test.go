@@ -89,7 +89,7 @@ func TestReadTraffic(t *testing.T) {
 	if tr.RequestsTotal != 1000 || tr.Blocks != 50 || tr.Challenges != 50 || tr.SignedRefused != 10 || tr.ProxyGB != 2.5 {
 		t.Fatalf("traffic %+v", tr)
 	}
-	if !strings.Contains(queries[0], `{namespace="tks"}[86400s]`) {
+	if !strings.Contains(queries[0], `{namespace="tks",tier!="shared"}[86400s]`) {
 		t.Fatalf("query %s", queries[0])
 	}
 	if !strings.Contains(strings.Join(tr.Missing, ","), "signatures") {

@@ -65,6 +65,8 @@ type Response struct {
 	// ShortCircuit marks a response the client made up: the query's
 	// breaker is open, so nothing was sent. Not the task's doing.
 	ShortCircuit bool
+	// scope keeps an apart exit's answers out of the others' breakers.
+	scope string
 }
 
 // Client sends GraphQL and JSON web-API requests on behalf of identities.
@@ -150,7 +152,22 @@ func SignRetryFrom(ctx context.Context) *SignRetry {
 // and its exit are not to blame.
 var ErrSign = errors.New("graphql: sign")
 
-func breakerKey(q registry.Query) string { return q.Name + "|" + q.DocID }
+// breakerKey is a query variant's breaker; an apart exit's tier (scope) has
+// its own.
+func breakerKey(q registry.Query, scope string) string {
+	if scope != "" {
+		scope += ":"
+	}
+	return scope + q.Name + "|" + q.DocID
+}
+
+// scopeOf is the breaker scope of id's exit ("": the common ones).
+func scopeOf(id *session.Identity) string {
+	if id.Endpoint.Apart {
+		return id.Endpoint.Tier
+	}
+	return ""
+}
 
 // Parsed reports whether a response of resp's query parsed with every
 // required field. Stages call it after parsing; it feeds the breakers, and
@@ -161,7 +178,7 @@ func (c *Client) Parsed(resp *Response, ok bool) {
 		return
 	}
 	if c.Breakers != nil && resp.Query.DocID != "" {
-		c.Breakers.Observe(breakerKey(resp.Query), !ok)
+		c.Breakers.Observe(breakerKey(resp.Query, resp.scope), !ok)
 	}
 	// Also with CaptureAll: that copy is under raw/ as OK, and the drifted
 	// ones belong under raw-failures/ where replay looks first.
@@ -200,9 +217,9 @@ func (c *Client) Do(ctx context.Context, id *session.Identity, req Request) (*Re
 	if err != nil {
 		return nil, err
 	}
-	if c.Breakers != nil && !c.Breakers.Allow(breakerKey(q)) {
+	if c.Breakers != nil && !c.Breakers.Allow(breakerKey(q, scopeOf(id))) {
 		fb, ok := c.Registry.Fallback(req.Query, q.DocID)
-		if !ok || !c.Breakers.Allow(breakerKey(fb)) {
+		if !ok || !c.Breakers.Allow(breakerKey(fb, scopeOf(id))) {
 			metrics.QueryShortCircuit.WithLabelValues(q.Name).Inc()
 			return &Response{Query: q, Class: detect.SchemaDrift, ShortCircuit: true,
 				Reason: "breaker open for " + q.Name + " doc_id " + q.DocID + ": its responses keep failing; waiting for a registry or parser update"}, nil
@@ -229,7 +246,7 @@ func (c *Client) Do(ctx context.Context, id *session.Identity, req Request) (*Re
 	}
 	if resp.Class == detect.RegistryStale {
 		if c.Breakers != nil {
-			c.Breakers.Observe(breakerKey(q), true)
+			c.Breakers.Observe(breakerKey(q, scopeOf(id)), true)
 		}
 		if fb, ok := c.Registry.Fallback(req.Query, q.DocID); ok {
 			return c.do(ctx, id, fb, req)
@@ -308,18 +325,28 @@ func (c *Client) do(ctx context.Context, id *session.Identity, q registry.Query,
 		}
 	}
 	session.Outcome(id, cls)
-	if r, ok := c.Signer.(SignReporter); ok {
+	if r, ok := c.Signer.(SignReporter); ok && !id.Endpoint.Apart { // a shared address's refusal is not the page's
 		r.SignOutcome(ctx, target, cls)
 	}
 	if c.Outcomes != nil {
-		c.Outcomes.Observe(cls, req.Lane, tr.BytesIn+tr.BytesOut)
+		c.Outcomes.Observe(OutcomeClass(id, cls), req.Lane, tr.BytesIn+tr.BytesOut)
 	}
 	metrics.FBRequests.WithLabelValues(q.Name, cls.String(), tier).Inc()
 	if c.Raw != nil && (c.CaptureAll || cls != detect.OK) {
 		c.Raw.Capture(ctx, q.Name, cls, tr.Body, req.Vars)
 	}
 	return &Response{Query: q, Parts: parts, Body: tr.Body, Status: tr.Status, ContentType: ct, Class: cls,
-		Reason: reason, Errors: errs, Elapsed: elapsed, Vars: req.Vars, BytesIn: tr.BytesIn, BytesOut: tr.BytesOut}, nil
+		Reason: reason, Errors: errs, Elapsed: elapsed, Vars: req.Vars, BytesIn: tr.BytesIn, BytesOut: tr.BytesOut, scope: scopeOf(id)}, nil
+}
+
+// OutcomeClass is what an answer on id's exit is to Outcomes: on an apart
+// exit one without a verdict (Transport), which the traffic budget counts
+// and AIMD does not.
+func OutcomeClass(id *session.Identity, c detect.Class) detect.Class {
+	if id != nil && id.Endpoint.Apart {
+		return detect.Transport
+	}
+	return c
 }
 
 // pageKey is a call's per-page limiter key.

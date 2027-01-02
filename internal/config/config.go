@@ -1185,6 +1185,65 @@ type Proxy struct {
 	// name to requests a second per identity, burst 1), e.g. the owner's
 	// tablet in Iraq, one mobile line (owner D-096).
 	IdentityRPS map[string]float64 `koanf:"identity_rps"`
+	// Shared is the second group of exits, addresses strangers use too.
+	Shared SharedExits `koanf:"shared"`
+}
+
+// SharedTier is the shared addresses' tier. It is made from
+// tt.proxy.shared, never named in tiers.
+const SharedTier = "shared"
+
+// Kinds of work the shared addresses can take (tt.proxy.shared.work).
+const (
+	SharedEntry   = "entry"   // discovery's entry checks of found accounts
+	SharedHashtag = "hashtag" // discovery's hashtag pages
+)
+
+// SharedExits are addresses the owner rents beside the ISP exits and shares
+// with strangers (platform D-233). They form a tier of their own with its
+// own brakes: a wall on one of them slows or stops nothing else, and the
+// work given to them waits for them, whatever happens, and never moves to
+// the other exits.
+type SharedExits struct {
+	// Addresses is how many of File's addresses are used, from the top; 0:
+	// none, and the work runs where it always did. More than there are: all.
+	Addresses int `koanf:"addresses"`
+	// File holds one proxy URL a line.
+	File string `koanf:"file"`
+	// Work is what goes through them.
+	Work []string `koanf:"work"`
+	// The group rests for Rest once more than MaxWalled of at least
+	// MinAnswers page loads, or calls, in an hour were walls (or half of at
+	// least 10), and is off for good after OffAfter rests in a week
+	// (internal/tt/shared).
+	MaxWalled  float64       `koanf:"max_walled"`
+	MinAnswers int           `koanf:"min_answers"`
+	Rest       time.Duration `koanf:"rest"`
+	OffAfter   int           `koanf:"off_after"`
+	// WalledWait is how long a found account whose check met a wall waits
+	// before it is checked again: it is not asked for over another address
+	// to get round the wall.
+	WalledWait time.Duration `koanf:"walled_wait"`
+}
+
+// Takes reports whether work goes through the shared addresses.
+func (s SharedExits) Takes(work string) bool {
+	return s.Addresses > 0 && slices.Contains(s.Work, work)
+}
+
+func (s SharedExits) validate() error {
+	for _, w := range s.Work {
+		if w != SharedEntry && w != SharedHashtag {
+			return fmt.Errorf("tt.proxy.shared.work: %q is not entry or hashtag", w)
+		}
+	}
+	if s.Addresses < 0 || s.MaxWalled <= 0 || s.MaxWalled > 1 || s.MinAnswers < 1 || s.Rest <= 0 || s.OffAfter < 1 || s.WalledWait <= 0 {
+		return errors.New("tt.proxy.shared: addresses >= 0, max_walled in (0, 1], min_answers, rest, off_after and walled_wait > 0")
+	}
+	if s.Addresses > 0 && s.File == "" {
+		return errors.New("tt.proxy.shared.file must name the addresses' file when addresses > 0")
+	}
+	return nil
 }
 
 // PageLoads paces page loads (HTML), the requests Facebook walls for
@@ -1754,6 +1813,14 @@ func (t TT) validate() []error {
 				errs = append(errs, errors.New("tt.hot.comment_windows need intervals and ascending max_age"))
 				break
 			}
+		}
+	}
+	if err := t.Proxy.Shared.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	for _, tier := range t.Proxy.Tiers {
+		if tier.Name == SharedTier {
+			errs = append(errs, errors.New("tt.proxy.tiers: the name shared is tt.proxy.shared's"))
 		}
 	}
 	if err := t.Light.validate(); err != nil {

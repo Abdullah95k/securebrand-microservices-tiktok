@@ -255,6 +255,8 @@ var (
 	ImportantAccounts   = gauge("important_accounts", "tks monitored accounts marked important, always followed fully (leader scheduler).")
 	FollowingChanges    = counterVec("following_changes_total", "Accounts whose following changed (tt.light), by what to: full, light.", "to")
 	LightLeftOut        = counterVec("light_left_out_total", "What light following leaves out. Comments past the top ones (comment), in mode record and on; in mode record only, what would be left out: reads of posts with few comments (small_post), reads at other times than its looks (look), reply threads, whole or past their first page (thread), metrics walks (walk), profile pages (page).", "what")
+	SharedState         = gaugeVec("shared_addresses_state", "1 for the shared addresses' state (tt.proxy.shared): open, resting after too many walls, or off until tksctl shared-addresses on (leader scheduler; only while they are used).", "state")
+	SharedRests         = counter("shared_addresses_rests_total", "Times the shared addresses were put to rest after too many walls.")
 	ScheduledAccounts   = gaugeVec("scheduled_accounts", "tks accounts on the schedule, by account status (active, private, unavailable, banned, unknown).", "status")
 	PostRefreshes       = counterVec("post_refreshes_total", "Post comment refreshes dispatched, by kind (refresh, recrawl).", "kind")
 	BreakerState        = gaugeVec("breaker_state", "Circuit breaker state (0 closed, 1 half-open, 2 open).", "name")

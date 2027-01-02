@@ -395,7 +395,7 @@ func (s *AccountStage) profile(ctx context.Context, t *tkstaskv1.Task, sc *tksta
 		}
 		return pacedRetry(t, "", err, c), true
 	}
-	d.observeLoad(pl, err, t.Lane)
+	d.observeLoad(id, pl, err, t.Lane)
 	c["requests"]++
 	if err != nil {
 		c["transport_errors"]++
@@ -483,7 +483,7 @@ func (s *AccountStage) bootstrap(ctx context.Context, t *tkstaskv1.Task, sc *tks
 	if errors.Is(err, session.ErrPaced) || errors.Is(err, session.ErrExitPaused) {
 		return pacedRetry(t, cursor, err, c), true
 	}
-	d.observeLoad(pl, err, t.Lane)
+	d.observeLoad(id, pl, err, t.Lane)
 	c["requests"]++
 	if pl != nil {
 		c["wire_bytes"] += pl.Bytes

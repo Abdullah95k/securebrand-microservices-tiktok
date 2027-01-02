@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
@@ -34,6 +35,10 @@ type Discovery struct {
 	// CountFor bounds the time a tick spends counting part B's sightings
 	// (default 10 seconds); the rest waits for the next tick.
 	CountFor time.Duration
+
+	// Shared, when set, says whether the shared addresses can be used: the
+	// work given to them (tt.proxy.shared.work) is not started while not.
+	Shared interface{ IsOpen(context.Context) bool }
 
 	client uuid.UUID
 	// refreshed is when part C last picked the hashtags and sounds
@@ -169,6 +174,9 @@ func (s *Discovery) start(ctx context.Context) error {
 	} else if n > 0 {
 		slog.Info("discovery: cancelled entry checks released", "checks", n)
 	}
+	if s.waits(ctx, config.SharedEntry) {
+		return nil
+	}
 	running, err := s.D.Running(ctx)
 	if err != nil {
 		return err
@@ -197,6 +205,12 @@ func (s *Discovery) start(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// waits reports whether work goes through the shared addresses and they
+// can't be used now.
+func (s *Discovery) waits(ctx context.Context, work string) bool {
+	return s.D.Cfg.TT.Proxy.Shared.Takes(work) && s.Shared != nil && !s.Shared.IsOpen(ctx)
 }
 
 // Entry is the finalizer's hook for entry jobs.
