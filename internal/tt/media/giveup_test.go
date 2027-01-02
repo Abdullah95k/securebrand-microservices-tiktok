@@ -11,7 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abdullah95k/securebrand-contracts/conformance"
+	dto "github.com/prometheus/client_model/go"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/content"
 )
 
 // A link that keeps failing is given up, so that its record does not hold
@@ -97,4 +103,71 @@ func TestGiveUpOnDeadLinks(t *testing.T) {
 	if st, _ := status(t, e.db, m.MediaId); st != "" {
 		t.Errorf("our store failing marked the file %q", st)
 	}
+}
+
+// A file a post names that can't be had is given up after three reads'
+// links failed, one too large at once: it is then announced as never stored,
+// once, and not tried again. A link that expired while tks was behind does
+// not count, and a file no post or comment names is not announced.
+func TestNeverStoredIsAnnounced(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/jpeg")
+		if r.URL.Path == "/big" {
+			_, _ = w.Write(make([]byte, 5000))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	d := e.downloader(srv.Client())
+	d.MaxBytes = 1000
+	d.Contract = &Contract{Producer: e.prod, Options: conformance.Options{Production: true}}
+	sent := counter(t, content.TopicMediaDeleted)
+	post := int64(7400000000000000001)
+	try := func(id, path string, kind ttv1.MediaKind, expired bool, wantStatus string, wantSent float64) {
+		t.Helper()
+		m := &ttv1.Media{MediaId: id, Kind: kind, Variant: "original", UserId: 7, PostId: &post, SourceUrl: srv.URL + path}
+		if expired {
+			m.SourceExpiresAt = timestamppb.New(time.Now().Add(-time.Hour))
+		}
+		if err := d.Handle(ctx, mediaRecord(t, m, "", "")); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := status(t, e.db, id); st != wantStatus {
+			t.Errorf("%s: status %q, want %q", path, st, wantStatus)
+		}
+		if n := counter(t, content.TopicMediaDeleted) - sent; n != wantSent {
+			t.Errorf("%s: %v announced in all, want %v", path, n, wantSent)
+		}
+	}
+	const gone, big, dynamic = "00000000-0000-5000-8000-000000000a01", "00000000-0000-5000-8000-000000000a02", "00000000-0000-5000-8000-000000000a03"
+	cover, photo := ttv1.MediaKind_MEDIA_KIND_COVER, ttv1.MediaKind_MEDIA_KIND_PHOTO
+	try(gone, "/gone", cover, false, "failed", 0)
+	for range 4 {
+		try(gone, "/gone", cover, true, "source_expired", 0)
+	}
+	try(gone, "/gone", cover, false, "failed", 0)
+	try(gone, "/gone", cover, false, "given_up", 1)
+	before := hits.Load()
+	try(gone, "/gone", cover, false, "given_up", 1)
+	if hits.Load() != before {
+		t.Error("a file given up was asked for again")
+	}
+	try(big, "/big", photo, false, "given_up", 2)
+	for _, want := range []string{"failed", "failed", "given_up"} {
+		try(dynamic, "/gone", ttv1.MediaKind_MEDIA_KIND_DYNAMIC_COVER, false, want, 2)
+	}
+}
+
+func counter(t *testing.T, topic string) float64 {
+	t.Helper()
+	var m dto.Metric
+	if err := metrics.ContentEvents.WithLabelValues(topic, "sent").Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetCounter().GetValue()
 }

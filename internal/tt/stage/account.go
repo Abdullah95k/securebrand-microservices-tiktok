@@ -614,6 +614,7 @@ func (s *AccountStage) posts(ctx context.Context, b *kafka.Batch, t *tkstaskv1.T
 		if w.oldest.IsZero() || created.Before(w.oldest) {
 			w.oldest = created
 		}
+		p.NeverFetched = d.neverFetched(t, pb.Media, false)
 		if err := d.Emit.Post(ctx, b, src, p); err != nil {
 			return nil, retry(t, st.Cursor, "30s", err.Error(), c), true
 		}

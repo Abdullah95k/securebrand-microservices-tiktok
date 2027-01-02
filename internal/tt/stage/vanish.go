@@ -339,6 +339,7 @@ func (s *AccountStage) confirm(ctx context.Context, b *kafka.Batch, t *tkstaskv1
 	case res.Post != nil && res.Post.Post.PostId == k.postID && res.Post.Post.UserId == sc.UserId:
 		// Still served: the list missed it. Its page refreshes it (a post
 		// made private this way is stored as private).
+		res.Post.Post.NeverFetched = d.neverFetched(t, res.Post.Media, false)
 		if err := d.Emit.Post(ctx, b, src, res.Post.Post); err != nil {
 			return VanishError
 		}

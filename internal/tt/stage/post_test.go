@@ -414,8 +414,25 @@ func TestMediaMaxAge(t *testing.T) {
 		}
 	}
 	young, old := 0, 0
+	read := posts(h, "max-age")
 	for _, p := range acc.Posts {
 		age := h.env.World.Now.Sub(parse.IDTime(p.ID))
+		// The readers are told of the files that never come, of those alone.
+		never, named := read[p.ID].NeverFetched, []string{read[p.ID].CoverMediaId}
+		if v := read[p.ID].VideoMediaId; v != "" {
+			named = append(named, v)
+		}
+		for _, ph := range read[p.ID].Photos {
+			named = append(named, ph.MediaId)
+		}
+		if age <= 50*time.Hour {
+			named = nil
+		}
+		slices.Sort(never)
+		slices.Sort(named)
+		if !slices.Equal(never, named) {
+			t.Errorf("post %d (%s old): %v said never to come, want %v", p.ID, age, never, named)
+		}
 		if age > 50*time.Hour {
 			old++
 			if covers[p.ID] || videos[p.ID] {

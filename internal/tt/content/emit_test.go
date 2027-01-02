@@ -7,6 +7,7 @@ import (
 	"time"
 
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
+	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -225,5 +226,47 @@ func TestFoundAccountsStayInside(t *testing.T) {
 	}
 	if got := counts(p.take()); got["content.post.v1"] != 1 {
 		t.Errorf("tt.content.found: %v", got)
+	}
+}
+
+// The files of a post or comment that tks never downloads are announced as
+// never stored when the post goes out, and only then: not with an unchanged
+// one, and not those stored while it was young.
+func TestNeverStoredGoesWithItsPost(t *testing.T) {
+	ctx := context.Background()
+	e, p := newEmitter(t)
+	const cover, video, image = "11111111-1111-5111-8111-111111111111", "22222222-2222-5222-8222-222222222222", "33333333-3333-5333-8333-333333333333"
+	if _, err := e.DB.Exec(ctx, `INSERT INTO media (media_id, source_media_id, kind, variant, status) VALUES ($1::uuid, 'x', 'cover', 'original', 'deleted'),
+		($2::uuid, 'x', 'video', 'sd', 'discovered')`, cover, video); err != nil {
+		t.Fatal(err)
+	}
+	old := post(t0, "old", 5)
+	old.VideoMediaId, old.NeverFetched = video, []string{cover, video}
+	c := comment(t0, 0, nil, nil)
+	c.ImageMediaIds, c.NeverFetched = []string{image}, []string{image}
+	if err := e.Emit(ctx, []proto.Message{old, c}); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range p.take()[TopicMediaDeleted] {
+		var m mediav1.MediaDeleted
+		if err := proto.Unmarshal(r.Value, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Reason != mediav1.DeleteReason_DELETE_REASON_NEVER_STORED || string(r.Key) != m.MediaId {
+			t.Errorf("event %v, key %s", &m, r.Key)
+		}
+		got[m.MediaId] = true
+	}
+	if len(got) != 2 || !got["tt:media:"+video] || !got["tt:media:"+image] {
+		t.Errorf("announced %v, want the video and the comment's image, not the cover stored before", got)
+	}
+	again := proto.Clone(old).(*ttv1.Post)
+	again.Obs = obs(t0.Add(time.Hour))
+	if err := e.Emit(ctx, []proto.Message{again}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(p.take()[TopicMediaDeleted]); n != 0 {
+		t.Errorf("%d announced with an unchanged post, want none", n)
 	}
 }

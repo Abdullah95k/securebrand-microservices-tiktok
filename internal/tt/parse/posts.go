@@ -240,7 +240,10 @@ func post(it gjson.Result, via ttv1.DiscoveredVia, o Options, rep *Report, dropp
 				b.Media = append(b.Media, m)
 			}
 		}
-		b.Media = append(b.Media, md.videos(v)...)
+		if vs := md.videos(v); len(vs) > 0 {
+			p.VideoMediaId = vs[0].MediaId // sd first
+			b.Media = append(b.Media, vs...)
+		}
 	}
 	b.Subtitles = subtitles(v.Get("subtitleInfos"))
 	for _, st := range b.Subtitles {

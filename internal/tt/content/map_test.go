@@ -142,11 +142,15 @@ func TestPostSoundReshareStickers(t *testing.T) {
 	plain.TextRanges = []*ttv1.TextRange{{Offset: at, Length: 10, Type: "mention", Person: &ttv1.Person{UserId: proto.Int64(6900000000000000002), Username: "other.one"}}}
 	full := proto.Clone(plain).(*ttv1.Post)
 	full.SoundTitle, full.SoundArtist = "Song", "Band"
+	full.VideoMediaId = "22222222-2222-5222-8222-222222222222"
 	full.Labels.StickerTexts = []string{"first", "second"}
 	e := Post(full, nil, nil)[0]
 	m := e.Msg.(*contentv1.Post)
 	if a := m.Audio; a.Title != "Song" || a.Artist != "Band" || a.Original == nil || *a.Original {
 		t.Errorf("audio %v", a)
+	}
+	if n := len(m.Media); n != 2 || m.Media[1].Type != contentv1.MediaType_MEDIA_TYPE_VIDEO || m.Media[1].MediaId != "tt:media:22222222-2222-5222-8222-222222222222" {
+		t.Errorf("media %v, want the cover and the video", m.Media)
 	}
 	if r := m.Reshare; r.GetType() != contentv1.ReshareType_RESHARE_TYPE_STITCH || r.GetOwner().GetId() != "tt:account:6900000000000000002" || r.PostId != "" {
 		t.Errorf("reshare %v", r)

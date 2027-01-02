@@ -241,10 +241,12 @@ func hashable(msg proto.Message) proto.Message {
 		m.Find = nil
 		// Read since 2027-01-02: left out, or every stored post that has
 		// them would be written and sent once more.
-		m.SoundTitle, m.SoundArtist = "", ""
+		m.SoundTitle, m.SoundArtist, m.VideoMediaId, m.NeverFetched = "", "", "", nil
 		if m.Labels != nil {
 			m.Labels.StickerTexts = nil
 		}
+	case *ttv1.Comment:
+		m.NeverFetched = nil
 	case *ttv1.Media:
 		m.SourceExpiresAt = nil
 	case *ttv1.PostMetrics:

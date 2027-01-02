@@ -145,6 +145,7 @@ func (e *Emitter) Send(ctx context.Context, all []*Event) error {
 		}
 		recs := make([]*kgo.Record, 0, len(passed))
 		sent := map[string]int{}
+		never := map[string]time.Time{}
 		for _, ev := range evs {
 			edited, ok := passed[ev.Gate]
 			if !ok {
@@ -172,6 +173,17 @@ func (e *Emitter) Send(ctx context.Context, all []*Event) error {
 			}
 			recs = append(recs, rec)
 			sent[ev.Topic]++
+			for _, id := range ev.Never {
+				never[id] = ev.Observed
+			}
+		}
+		gone, err := e.neverStored(ctx, tx, never)
+		if err != nil {
+			return err
+		}
+		if len(gone) > 0 {
+			recs = append(recs, gone...)
+			sent[TopicMediaDeleted] += len(gone)
 		}
 		if err := e.Producer.ProduceSync(ctx, recs...); err != nil {
 			return fmt.Errorf("content: produce: %w", err)

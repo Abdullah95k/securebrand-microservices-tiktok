@@ -163,6 +163,11 @@ var errRefused = errors.New("source refused")
 
 type permanentError struct{ error }
 
+func (e permanentError) Unwrap() error { return e.error }
+
+// errTooLarge is a file over MaxBytes: no other read makes it smaller.
+var errTooLarge = errors.New("object too large")
+
 // sourceError is a failure of the file's own host or link, not of tks's
 // store: DNS, connection, a status, a body cut short.
 type sourceError struct{ error }
@@ -267,10 +272,10 @@ func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 		return err
 	}
 	switch status {
-	case "ready", "deleted", "expired":
+	case "ready", "deleted", "expired", "given_up":
 		// Handed over once: a re-read of the post does not download the
-		// same media again, and what the sweeper removed stays
-		// removed.
+		// same media again, and what the sweeper removed stays removed. A
+		// file given up was announced as never stored.
 		metrics.MediaOutcome.WithLabelValues(kind, "skipped").Inc()
 		return nil
 	case "stored":
@@ -290,25 +295,29 @@ func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 	// is downloaded.
 	if exp := m.SourceExpiresAt; exp != nil && exp.AsTime().Before(d.now()) {
 		metrics.MediaOutcome.WithLabelValues(kind, "expired").Inc()
-		return d.markFailed(ctx, m, "source_expired", "source url expired before download")
+		return d.markFailed(ctx, m, "source_expired", "source url expired before download", 0)
 	}
 	start := time.Now()
 	obj, err := d.fetch(ctx, sc)
 	switch {
 	case errors.Is(err, errRefused):
-		outcome := "expired"
+		outcome, counts := "expired", 0
 		if exp := m.SourceExpiresAt; exp == nil || exp.AsTime().After(d.now()) {
 			// Refused before its link expired: for a video, most likely the
 			// cookie (T18, T33). Counted apart so it shows.
-			outcome = "refused"
+			outcome, counts = "refused", 1
 		}
 		metrics.MediaOutcome.WithLabelValues(kind, outcome).Inc()
-		return d.markFailed(ctx, m, "source_expired", failureReason(err, m))
+		return d.markFailed(ctx, m, "source_expired", failureReason(err, m), counts)
 	case err != nil:
 		var perm permanentError
 		if errors.As(err, &perm) {
 			metrics.MediaOutcome.WithLabelValues(kind, "failed").Inc()
-			return d.markFailed(ctx, m, "failed", failureReason(err, m))
+			counts := 1
+			if errors.Is(err, errTooLarge) {
+				counts = giveUpAfter
+			}
+			return d.markFailed(ctx, m, "failed", failureReason(err, m), counts)
 		}
 		metrics.MediaOutcome.WithLabelValues(kind, "retry").Inc()
 		return err // the consumer retries with backoff
@@ -327,7 +336,7 @@ func (d *Downloader) Handle(ctx context.Context, rec *kgo.Record) error {
 		ON CONFLICT (media_id) DO UPDATE SET status = 'stored', s3_bucket = EXCLUDED.s3_bucket, s3_key = EXCLUDED.s3_key,
 			size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, mime = EXCLUDED.mime, attempts = media.attempts + 1,
 			stored_at = EXCLUDED.stored_at, last_error = NULL, author_key = COALESCE(EXCLUDED.author_key, media.author_key)
-		WHERE media.status NOT IN ('stored','ready','deleted','expired')`,
+		WHERE media.status NOT IN ('stored','ready','deleted','expired','given_up')`,
 			m.MediaId, kind, m.Variant, nz(m.UserId), m.PostId, m.MusicId, m.CommentId, m.Position, nilBytes(m.AuthorKey),
 			m.SourceUrl, ts(m.SourceExpiresAt), nz32(m.Width), nz32(m.Height), nz(m.DurationMs), nz(m.Bitrate), obj.ContentType,
 			ts(m.PostCreatedAt), obj.Bucket, obj.Key, obj.Size, obj.Sha256, discovered(m, now), now)
@@ -486,7 +495,7 @@ func (d *Downloader) download(ctx context.Context, sc *tkstaskv1.MediaScope) (*c
 		return nil, sourceError{fmt.Errorf("http %d", resp.StatusCode)}
 	}
 	if d.MaxBytes > 0 && resp.ContentLength > d.MaxBytes {
-		return nil, permanentError{fmt.Errorf("object too large: %d bytes", resp.ContentLength)}
+		return nil, permanentError{fmt.Errorf("%w: %d bytes", errTooLarge, resp.ContentLength)}
 	}
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
@@ -511,7 +520,7 @@ func (d *Downloader) download(ctx context.Context, sc *tkstaskv1.MediaScope) (*c
 	}
 	if d.MaxBytes > 0 && info.Size > d.MaxBytes {
 		_ = d.S3.RemoveObject(ctx, d.Bucket, key, minio.RemoveObjectOptions{})
-		return nil, permanentError{fmt.Errorf("object too large: %d bytes", info.Size)}
+		return nil, permanentError{fmt.Errorf("%w: %d bytes", errTooLarge, info.Size)}
 	}
 	return &commonv1.S3Object{Bucket: d.Bucket, Key: key, Size: info.Size, Sha256: h.Sum(nil), ContentType: ct}, nil
 }
@@ -536,18 +545,51 @@ func InDomains(host string, domains []string) bool {
 	return false
 }
 
-// markFailed records a download that failed for good, or a link to read
-// again.
-func (d *Downloader) markFailed(ctx context.Context, m *ttv1.Media, status, reason string) error {
+// giveUpAfter is how many downloads of a file fail, each with the fresh link
+// of another read, before it is given up.
+const giveUpAfter = 3
+
+// markFailed records a download that failed, or a link to read again. It
+// counts counts failures towards giveUpAfter: none for a link that expired
+// while tks was behind, all of them for a file too large. At giveUpAfter
+// the file is given up: it is not tried again, and if a post or comment names it the readers, who
+// would wait for it, are told that it was never stored (content.
+// media.deleted.v1). Announced first: a failure in between repeats the
+// same event.
+func (d *Downloader) markFailed(ctx context.Context, m *ttv1.Media, status, reason string, counts int) error {
+	var before int
+	if err := d.DB.QueryRow(ctx, `SELECT attempts FROM media WHERE media_id = $1`, m.MediaId).Scan(&before); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if counts > 0 && before+counts >= giveUpAfter {
+		status = "given_up"
+		metrics.MediaOutcome.WithLabelValues(Kind(m.Kind), "given_up").Inc()
+		if d.Contract != nil && named(m) {
+			if err := d.Contract.neverStored(ctx, m.MediaId, d.now()); err != nil {
+				return err
+			}
+		}
+	}
 	_, err := d.DB.Exec(ctx, `
 		INSERT INTO media (media_id, source_media_id, kind, variant, user_id, post_id, music_id, comment_id, position, author_key,
 			source_url, source_expires_at, post_created_at, status, attempts, last_error, discovered_at)
-		VALUES ($1::uuid,$1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,$14,$15)
-		ON CONFLICT (media_id) DO UPDATE SET status = EXCLUDED.status, attempts = media.attempts + 1, last_error = EXCLUDED.last_error
-		WHERE media.status NOT IN ('stored','ready','deleted','expired')`,
+		VALUES ($1::uuid,$1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$16,$14,$15)
+		ON CONFLICT (media_id) DO UPDATE SET status = EXCLUDED.status, attempts = media.attempts + EXCLUDED.attempts, last_error = EXCLUDED.last_error
+		WHERE media.status NOT IN ('stored','ready','deleted','expired','given_up')`,
 		m.MediaId, Kind(m.Kind), m.Variant, nz(m.UserId), m.PostId, m.MusicId, m.CommentId, m.Position, nilBytes(m.AuthorKey),
-		m.SourceUrl, ts(m.SourceExpiresAt), ts(m.PostCreatedAt), status, reason, discovered(m, d.now()))
+		m.SourceUrl, ts(m.SourceExpiresAt), ts(m.PostCreatedAt), status, reason, discovered(m, d.now()), counts)
 	return err
+}
+
+// named reports whether a post or comment names the file in its own event.
+func named(m *ttv1.Media) bool {
+	switch m.Kind {
+	case ttv1.MediaKind_MEDIA_KIND_COVER, ttv1.MediaKind_MEDIA_KIND_PHOTO, ttv1.MediaKind_MEDIA_KIND_COMMENT_IMAGE:
+		return true
+	case ttv1.MediaKind_MEDIA_KIND_VIDEO:
+		return m.Variant == "sd"
+	}
+	return false
 }
 
 // failureReason is err as stored in last_error, with the signed link cut to
