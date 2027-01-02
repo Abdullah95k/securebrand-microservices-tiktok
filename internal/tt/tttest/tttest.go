@@ -33,6 +33,7 @@ type Env struct {
 	Seed     registry.Seed
 	Registry *registry.Static
 	Pool     *session.Pool
+	Proxies  *proxy.Pool
 	Loader   *session.Loader
 	Client   *graphql.Client
 
@@ -45,6 +46,9 @@ type Options struct {
 	Spec   fakett.Spec
 	Faults fakett.Faults
 	UseTLS bool // the fingerprinted tls-client transport (default std)
+	// Proxy is the exits' configuration (none: direct). The std transport
+	// reaches fakett itself, whatever the exit.
+	Proxy config.Proxy
 }
 
 // recorder keeps every request a doer sends.
@@ -93,11 +97,11 @@ func New(t testing.TB, o Options) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxies, err := proxy.New(config.Proxy{})
+	proxies, err := proxy.New(o.Proxy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &Env{World: w, Fake: fake, HTTP: hs, Seed: seed}
+	env := &Env{World: w, Fake: fake, HTTP: hs, Seed: seed, Proxies: proxies}
 	factory := func(opts transport.Options) (transport.Doer, error) {
 		var d transport.Doer
 		if o.UseTLS {

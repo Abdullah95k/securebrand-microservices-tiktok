@@ -311,7 +311,7 @@ func (d *Deps) ensurePage(ctx context.Context, t *tkstaskv1.Task, id *session.Id
 	if errors.Is(err, session.ErrPaced) || errors.Is(err, session.ErrExitPaused) {
 		return pacedRetry(t, t.Cursor, err, c), true
 	}
-	d.observeLoad(pl, err, t.Lane)
+	d.observeLoad(id, pl, err, t.Lane)
 	c["requests"]++
 	if pl != nil {
 		c["wire_bytes"] += pl.Bytes

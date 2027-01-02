@@ -150,6 +150,11 @@ envFrom:
   mountPath: {{ $root.Values.keywordList.mountPath }}
   readOnly: true
 {{- end }}
+{{- if and $root.Values.sharedAddresses.existingSecret (eq .name "crawler-account") }}
+- name: shared-addresses
+  mountPath: {{ $root.Values.sharedAddresses.mountPath }}
+  readOnly: true
+{{- end }}
 - name: tmp
   mountPath: /tmp
 {{- end -}}
@@ -180,6 +185,13 @@ envFrom:
     items: [{key: {{ $root.Values.keywordList.key }}, path: {{ $root.Values.keywordList.key }}}]
     # Optional: the scheduler starts before the platform creates the Secret
     # (the loader reads no list while the file is missing).
+    optional: true
+{{- end }}
+{{- if and $root.Values.sharedAddresses.existingSecret (eq .name "crawler-account") }}
+- name: shared-addresses
+  secret:
+    secretName: {{ $root.Values.sharedAddresses.existingSecret }}
+    # Optional: without it the crawler starts and the addresses' work waits.
     optional: true
 {{- end }}
 - name: tmp

@@ -15,6 +15,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/cost"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/halt"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/report"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/shared"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
 )
 
@@ -138,6 +139,25 @@ func runStop(ctx context.Context, cfg *config.Config, args []string) (any, error
 	}
 	defer func() { _ = rdb.Close() }()
 	return halt.Stop(ctx, rdb, cfg.Kafka.TopicPrefix, *reason, time.Now())
+}
+
+// runShared is `tksctl shared-addresses status|on`: whether the shared
+// addresses (tt.proxy.shared) are open, resting or off; on ends a rest and
+// switches them on again.
+func runShared(ctx context.Context, cfg *config.Config, on bool) (any, error) {
+	rdb, err := app.OpenRedis(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rdb.Close() }()
+	g := &shared.Guard{R: rdb, NS: cfg.Kafka.TopicPrefix, Cfg: cfg.TT.Proxy.Shared}
+	if on {
+		if err := g.On(ctx); err != nil {
+			return nil, err
+		}
+	}
+	st, err := g.State(ctx)
+	return map[string]any{"addresses": cfg.TT.Proxy.Shared.Addresses, "work": cfg.TT.Proxy.Shared.Work, "state": st}, err
 }
 
 // runStart is `tksctl start`: clears the stop switch.

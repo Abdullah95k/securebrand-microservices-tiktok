@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/erasure"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/halt"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/shared"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/sign"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/stage"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/topics"
@@ -121,13 +123,20 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 	if err != nil {
 		return nil, err
 	}
-	proxies, err := proxy.New(tc.Proxy)
-	if err != nil {
-		return nil, err
-	}
 	stages := o.Stages
 	if len(stages) == 0 {
 		stages = Stages
+	}
+	pc := tc.Proxy
+	if slices.Contains(stages, "account") {
+		// Found accounts' checks and discovery's pages ride its topics.
+		if pc, err = proxy.WithShared(pc); err != nil {
+			return nil, err
+		}
+	}
+	proxies, err := proxy.New(pc)
+	if err != nil {
+		return nil, err
 	}
 	slots := cfg.Crawler.Slots
 	if slots <= 0 {
@@ -176,6 +185,11 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 		slog.Warn("tt: operation breaker", "operation", key, "from", from.String(), "to", to.String())
 	}
 	c := &Crawler{Registry: reg, Halt: gate}
+	var guard *shared.Guard
+	if tc.Proxy.Shared.Addresses > 0 {
+		guard = &shared.Guard{R: rdb, NS: cfg.Kafka.TopicPrefix, Cfg: tc.Proxy.Shared}
+		proxies.Apart = guard.Observe
+	}
 	// Comments and replies are signed by TikTok's own script in a browser
 	// page (build brief D11); everything else goes out as built.
 	signer := o.Signer
@@ -201,7 +215,7 @@ func NewCrawler(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, rdb *
 		loader.Browser = b
 	}
 	deps := &stage.Deps{
-		Cfg: cfg, Pool: pool, Proxies: proxies, Loader: loader, Client: client,
+		Cfg: cfg, Pool: pool, Proxies: proxies, Shared: guard, Loader: loader, Client: client,
 		Producer: producer, Jobs: jobs.New(rdb), Ckpt: checkpoint.New(rdb), DB: db,
 		Emit: &emit.Emitter{Producer: producer, HMACKey: []byte(cfg.Privacy.AuthorHMACKey),
 			Pseudonymize: cfg.Privacy.PIIMode == "pseudonymized"},

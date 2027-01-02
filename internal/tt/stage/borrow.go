@@ -52,7 +52,7 @@ func (d *Deps) borrow(ctx context.Context, t *tkstaskv1.Task, id *session.Identi
 	if errors.Is(err, session.ErrPaced) || errors.Is(err, session.ErrExitPaused) {
 		return pacedRetry(t, cursor, err, c), true
 	}
-	d.observeLoad(pl, err, t.Lane)
+	d.observeLoad(id, pl, err, t.Lane)
 	c["requests"]++
 	c["borrowed_pages"]++
 	if pl != nil {

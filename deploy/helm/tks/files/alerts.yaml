@@ -15,8 +15,8 @@ groups:
         expr: sum by (query, class, tier) (rate(tks_tt_requests_total[5m]))
       - record: tks:block_ratio:rate5m
         expr: |
-          sum(rate(tks_tt_requests_total{class=~"rate_limited|login_wall|checkpoint"}[5m]))
-            / clamp_min(sum(rate(tks_tt_requests_total{class!="transport"}[5m])), 1e-9)
+          sum(rate(tks_tt_requests_total{class=~"rate_limited|login_wall|checkpoint", tier!="shared"}[5m]))
+            / clamp_min(sum(rate(tks_tt_requests_total{class!="transport", tier!="shared"}[5m])), 1e-9)
       - record: tks:parse_drift_ratio:rate15m
         expr: |
           sum by (query) (rate(tks_parse_total{outcome="drift"}[15m]))
@@ -29,8 +29,8 @@ groups:
             / on (query) group_left () clamp_min(sum by (query) (rate(tks_parse_total[1h])), 1e-9)
       - record: tks:registry_stale_ratio:rate10m
         expr: |
-          sum by (query) (rate(tks_tt_requests_total{class="registry_stale", query!~"registry_sync:.*"}[10m]))
-            / clamp_min(sum by (query) (rate(tks_tt_requests_total{query!~"registry_sync:.*"}[10m])), 1e-9)
+          sum by (query) (rate(tks_tt_requests_total{class="registry_stale", query!~"registry_sync:.*", tier!="shared"}[10m]))
+            / clamp_min(sum by (query) (rate(tks_tt_requests_total{query!~"registry_sync:.*", tier!="shared"}[10m])), 1e-9)
       - record: tks:leader:aimd_ceiling_rps
         expr: max(tks_aimd_ceiling_rps * on (instance) (tks_scheduler_leader == 1))
       - record: tks:leader:fleet_rps
@@ -52,6 +52,18 @@ groups:
 
   - name: tks.traffic
     rules:
+      - alert: TksSharedAddressesOff
+        expr: max(tks_shared_addresses_state{state="off"} * on (instance) group_left () (tks_scheduler_leader == 1)) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The shared addresses are off: too many walls, three times in a week"
+          description: >-
+            Nothing else is slowed. The work given to them (found accounts'
+            checks, hashtag pages) waits and does not move to the other
+            addresses. They stay off until tksctl shared-addresses on, or
+            until tt.proxy.shared.addresses is 0, which puts the work back.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-tiktok/blob/main/docs/runbooks/tks-shared-addresses.md#off
       - alert: TksBlockRateHigh
         expr: tks:block_ratio:rate5m > 0.10
         for: 10m
@@ -587,9 +599,9 @@ groups:
       - alert: TksEmptyAnswers
         # The crawler's own calls (the canary's are named canary:*).
         expr: |
-          sum by (query) (rate(tks_tt_requests_total{query!~"canary:.*", class="registry_stale"}[15m]))
-            / clamp_min(sum by (query) (rate(tks_tt_requests_total{query!~"canary:.*"}[15m])), 1e-9) > 0.2
-          and sum by (query) (rate(tks_tt_requests_total{query!~"canary:.*"}[15m])) > 0.05
+          sum by (query) (rate(tks_tt_requests_total{query!~"canary:.*", class="registry_stale", tier!="shared"}[15m]))
+            / clamp_min(sum by (query) (rate(tks_tt_requests_total{query!~"canary:.*", tier!="shared"}[15m])), 1e-9) > 0.2
+          and sum by (query) (rate(tks_tt_requests_total{query!~"canary:.*", tier!="shared"}[15m])) > 0.05
         for: 30m
         labels: {severity: warning}
         annotations:

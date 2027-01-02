@@ -143,6 +143,16 @@ func TestRemoteSignsOnTheIdentitysExit(t *testing.T) {
 	if last := o.opens[len(o.opens)-1]; last.Endpoint.URL != g.Endpoint.URL || last.Endpoint.SessionID != g.Endpoint.SessionID {
 		t.Fatalf("gateway page on %s, want %s", last.Endpoint.Redacted(), g.Endpoint.Redacted())
 	}
+	// A shared address's identity: tks-signer does not have it, and opens
+	// the page on one of its own exits.
+	sh := identity("UA3")
+	sh.Endpoint = proxy.Endpoint{Tier: "shared", Exit: "shared|gw.example:10001", Apart: true}
+	if _, err := remote.SignURL(ctx, sh, "comments", "https://www.example.com/api/comment/list/?q=5", ref); err != nil {
+		t.Fatal(err)
+	}
+	if last := o.opens[len(o.opens)-1]; last.Endpoint.Tier != "isp" || last.FP.UserAgent != "UA3" {
+		t.Fatalf("a shared address's page on %s, want one of tks-signer's own", last.Endpoint.Redacted())
+	}
 	// An exit tks-signer's proxy file does not have: refused, no page.
 	n := len(o.opens)
 	x := identity("UA")

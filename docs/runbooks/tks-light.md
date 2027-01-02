@@ -4,7 +4,7 @@ The owner's decision of 2027-01-02 (platform D-232, REQ-032): accounts that matt
 
 ## Who is followed fully
 
-1. Accounts asked for as HOT (`registry.account_request.v1`), whether `tt.hot` is on or not.
+1. Accounts asked for as HOT (`registry.account_request.v1`). tks reads those requests only while `tt.hot.enabled` is true, as it is in production.
 2. Accounts marked **important**: `"important": true` on `POST /v1/accounts` or `PATCH /v1/accounts/{account}`. `false` takes the mark away; leaving it out changes nothing. Any registered client may do either.
 3. The `full_top` (1,000) others with the most comments a day: TikTok's own counts of their posts of the last 30 days, or what discovery saw of an account not read yet.
 

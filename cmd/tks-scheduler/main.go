@@ -36,6 +36,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/fbdisc"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/hot"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/scheduler"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/shared"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/xplat"
 )
@@ -249,6 +250,15 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 				_, err := scorer.Tick(ctx)
 				return err
 			})
+		})
+	}
+	if sh := cfg.TT.Proxy.Shared; sh.Addresses > 0 {
+		// The shared addresses' brake (platform D-233): their work is not
+		// started while they rest or are off.
+		guard := &shared.Guard{R: rdb, NS: cfg.Kafka.TopicPrefix, Cfg: sh}
+		disc.Shared = guard
+		loops = append(loops, func(ctx context.Context) error {
+			return sharedsched.Every(ctx, "shared-addresses", time.Minute, guard.Publish)
 		})
 	}
 	if l := cfg.TT.Light; l.Mode != config.LightOff {

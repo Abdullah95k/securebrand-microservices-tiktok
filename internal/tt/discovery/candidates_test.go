@@ -189,6 +189,24 @@ func TestDecide(t *testing.T) {
 	if !next.Equal(c.now.Add(c.d.Cfg.TT.Discovery.Entry.RecheckAfter)) {
 		t.Errorf("next check %v", next)
 	}
+	// The shared addresses' doing, not the account's (tt.proxy.shared): no
+	// attempt is counted, and it is not checked again before its time.
+	for uid, k := range map[int64]struct {
+		counter string
+		wait    time.Duration
+	}{97: {"shared_walled", 24 * time.Hour}, 98: {"shared_waits", time.Hour}} {
+		c.exec(`DELETE FROM discovery_candidates`)
+		o := c.found(uid)
+		for range 5 {
+			if st := c.checked(o.Ref, "completed", map[string]int64{k.counter: 1, "blocked": 1}); st != StatePending {
+				t.Errorf("%s: %s, want pending", k.counter, st)
+			}
+			if got, err := c.d.Claim(context.Background(), 100); err != nil || len(got) != 0 {
+				t.Errorf("%s: claimed %v (%v) before its time", k.counter, got, err)
+			}
+			c.now = c.now.Add(k.wait)
+		}
+	}
 }
 
 // With admit_low_relevance, accounts the Iraq score did not pass are

@@ -146,6 +146,15 @@ keywordList:
   key: keywords.tsv
   mountPath: /etc/tks-keywords
 
+# The second group of addresses, shared with strangers (platform D-233): a
+# Secret holding a file with one proxy URL a line, mounted read-only on the
+# account crawler only; point config.tt.proxy.shared.file at
+# <mountPath>/<its key>. How many are used is tt.proxy.shared.addresses.
+# Empty existingSecret: not mounted.
+sharedAddresses:
+  existingSecret: ""
+  mountPath: /etc/tks-shared-addresses
+
 # The pods' scratch volume (/tmp, an emptyDir) is capped: past it the
 # kubelet evicts the pod, and TksScratchNearLimit warns at 80 %. The
 # signer's Chromium profiles are the largest user (components.signer

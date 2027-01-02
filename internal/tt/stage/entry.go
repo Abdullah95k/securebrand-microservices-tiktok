@@ -9,9 +9,11 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/detect"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/graphql"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/session"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/emit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/parse"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/topics"
@@ -41,11 +43,28 @@ func (s *EntryStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	if sc == nil {
 		return Outcome{Result: Fail, Reason: "entry task without account scope"}
 	}
+	if yes, ready := d.shared(ctx, config.SharedEntry); yes {
+		if !ready {
+			return done(map[string]int64{sharedWaits: 1})
+		}
+		id, err := d.Pool.Acquire(ctx, config.SharedTier)
+		if err != nil {
+			return noIdentity(t, err, c)
+		}
+		defer d.Pool.Release(id)
+		return sharedOutcome(s.read(ctx, t, sc, id, c), c)
+	}
 	id, err := d.identity(ctx, "list", t.Stalls)
 	if err != nil {
 		return noIdentity(t, err, c)
 	}
 	defer d.Pool.Release(id)
+	return s.read(ctx, t, sc, id, c)
+}
+
+// read does the check on id.
+func (s *EntryStage) read(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, id *session.Identity, c map[string]int64) Outcome {
+	d := s.A.D
 
 	// The profile page only when it is needed: an account with no known
 	// secUid, or an identity without a page's values. It is never "due".
