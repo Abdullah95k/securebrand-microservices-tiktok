@@ -1,18 +1,26 @@
 package content
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
+	"github.com/jackc/pgx/v5"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
 )
 
 // StoredFile is a media file tks-media-downloader stored, as the
@@ -121,4 +129,50 @@ func MediaDeleted(mediaID string, acked bool, at time.Time) *mediav1.MediaDelete
 	}
 	return &mediav1.MediaDeleted{EventId: hex.EncodeToString(sum[:]), MediaId: id, Reason: reason,
 		DeletedAt: timestamppb.New(at), Platform: Platform}
+}
+
+// NeverStored says on content.media.deleted.v1 that a file a post or comment
+// names was never stored and won't be (contract v1.24.0), decided at. The
+// event id is the same for the same file, so a repeat is one event.
+func NeverStored(mediaID string, at time.Time) *mediav1.MediaDeleted {
+	id := ID("media", mediaID)
+	sum := sha256.Sum256([]byte(id + "|never_stored"))
+	return &mediav1.MediaDeleted{EventId: hex.EncodeToString(sum[:]), MediaId: id,
+		Reason: mediav1.DeleteReason_DELETE_REASON_NEVER_STORED, DeletedAt: timestamppb.New(at), Platform: Platform}
+}
+
+// neverStored are the records for the files of events that go out which will
+// never be stored (Event.Never), by file with when it was decided: not
+// those stored before, when the post was young enough.
+func (e *Emitter) neverStored(ctx context.Context, tx pgx.Tx, files map[string]time.Time) ([]*kgo.Record, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT media_id::text FROM media WHERE media_id = ANY($1::uuid[])
+		AND status IN ('stored', 'ready', 'deleted', 'expired', 'given_up')`, slices.Collect(maps.Keys(files)))
+	if err != nil {
+		return nil, fmt.Errorf("content: files never stored: %w", err)
+	}
+	known, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("content: files never stored: %w", err)
+	}
+	for _, id := range known {
+		delete(files, id)
+	}
+	var out []*kgo.Record
+	for id, at := range files {
+		m := NeverStored(id, at)
+		if err := Check(m, e.Options); err != nil {
+			metrics.ContentEvents.WithLabelValues(TopicMediaDeleted, "invalid").Inc()
+			slog.Warn("content: event breaks the contract, not sent", "topic", TopicMediaDeleted, "id", m.MediaId, "err", err)
+			continue
+		}
+		rec, err := Record(e.Producer, TopicMediaDeleted, m.MediaId, m)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, nil
 }

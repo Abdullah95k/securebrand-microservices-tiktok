@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 
@@ -47,6 +48,26 @@ func (c *Contract) add(ctx context.Context, b *kafka.Batch, f content.StoredFile
 	}
 	b.Add(ctx, rec)
 	metrics.ContentEvents.WithLabelValues(content.TopicMediaReady, "sent").Inc()
+	return nil
+}
+
+// neverStored announces on content.media.deleted.v1 that a file will never be
+// stored.
+func (c *Contract) neverStored(ctx context.Context, mediaID string, at time.Time) error {
+	m := content.NeverStored(mediaID, at)
+	if err := content.Check(m, c.Options); err != nil {
+		metrics.ContentEvents.WithLabelValues(content.TopicMediaDeleted, "invalid").Inc()
+		slog.Warn("media: never-stored event breaks the contract, not sent", "media", mediaID, "err", err)
+		return nil
+	}
+	rec, err := content.Record(c.Producer, content.TopicMediaDeleted, m.MediaId, m)
+	if err != nil {
+		return err
+	}
+	if err := c.Producer.ProduceSync(ctx, rec); err != nil {
+		return err
+	}
+	metrics.ContentEvents.WithLabelValues(content.TopicMediaDeleted, "sent").Inc()
 	return nil
 }
 

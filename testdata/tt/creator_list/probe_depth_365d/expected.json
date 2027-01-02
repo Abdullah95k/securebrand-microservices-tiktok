@@ -258,7 +258,8 @@
             "format": "webvtt",
             "size_bytes": "986"
           }
-        ]
+        ],
+        "video_media_id": "6ab5401b-8e5c-5a67-8c76-b1c989d11a77"
       },
       "subtitles": [
         {
@@ -470,7 +471,8 @@
             "format": "webvtt",
             "size_bytes": "2763"
           }
-        ]
+        ],
+        "video_media_id": "773819ac-2d19-551b-b5a8-0ce3e7ca37cc"
       },
       "subtitles": [
         {
@@ -695,7 +697,8 @@
             "format": "webvtt",
             "size_bytes": "317"
           }
-        ]
+        ],
+        "video_media_id": "d0a08f16-203e-5826-9867-0d36a05c0cfc"
       },
       "subtitles": [
         {
@@ -909,7 +912,8 @@
           "reposts": "0"
         },
         "status": "POST_STATUS_VISIBLE",
-        "discovered_via": "DISCOVERED_VIA_LIST"
+        "discovered_via": "DISCOVERED_VIA_LIST",
+        "video_media_id": "04af3b62-fa32-52ec-b094-a89c90850457"
       }
     },
     {
@@ -1108,7 +1112,8 @@
           "reposts": "0"
         },
         "status": "POST_STATUS_VISIBLE",
-        "discovered_via": "DISCOVERED_VIA_LIST"
+        "discovered_via": "DISCOVERED_VIA_LIST",
+        "video_media_id": "952594ff-a05f-56a9-980d-9e19c2a8631a"
       }
     },
     {
@@ -1307,7 +1312,8 @@
           "reposts": "0"
         },
         "status": "POST_STATUS_VISIBLE",
-        "discovered_via": "DISCOVERED_VIA_LIST"
+        "discovered_via": "DISCOVERED_VIA_LIST",
+        "video_media_id": "df4aca46-6bd1-555e-b758-c3edbfa45e8a"
       }
     }
   ],

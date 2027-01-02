@@ -69,3 +69,12 @@ With `tt.content.enabled` on, every announcement also goes on **`content.media.r
 3. An error of the file's host (DNS, connection, a status): a link is tried five times, or for three minutes, and a host whose name doesn't exist once. Then the file is marked `failed` and the queue goes on, but only while `www.tiktok.com` can be reached. So if such errors repeat, the pods have no way out: check DNS and egress.
 
 A `failed` file is queued again when its post, or a comment of that author, is read again.
+
+## Files that never come
+
+The analysis waits for every file a post names (platform D-234), so tks says which it will never store: `content.media.deleted.v1`, reason `NEVER_STORED`.
+
+- **With the post or comment itself** (the persister): its files past `tt.media.max_age` (for a lightly followed account `tt.light.media_max_age`), or of a kind left out of `tt.media.kinds`. Files stored while the post was young are not among them.
+- **From the downloader:** a file over `media.max_bytes` at once; any other after three failed downloads, each with a fresh link (`tks_media_download_total{outcome="given_up"}`).
+
+Two cases are not announced: a young post's file that failed once or twice and whose post is then never read again (removed, or its account private), and a file whose link only ever expired before its download. A reader therefore still needs a limit of its own, such as a day. And a file announced so can still come in one case: its account goes from light to full while the post is between 72 hours and 7 days old.

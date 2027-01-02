@@ -54,4 +54,6 @@ message Comment {
   // Read as one of TikTok's top comments (or a reply among them) while
   // others of the post were left out (tt.light); unset by a whole read.
   bool top = 23;
+  // The comment's images tks never downloads, as tt.v1.Post.never_fetched.
+  repeated string never_fetched = 24;
 }

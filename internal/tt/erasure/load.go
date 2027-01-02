@@ -159,20 +159,23 @@ func LoadPosts(ctx context.Context, db *pgxpool.Pool, ids []int64, at time.Time)
 	if len(byID) == 0 {
 		return nil, nil
 	}
-	// Photos, and the subtitle tracks' languages.
-	prow, err := db.Query(ctx, `SELECT post_id, media_id::text, coalesce(position, 0), coalesce(width, 0), coalesce(height, 0)
-		FROM media WHERE post_id = ANY($1) AND kind = 'photo' ORDER BY post_id, position`, ids)
+	// Photos, the video, and the subtitle tracks' languages.
+	prow, err := db.Query(ctx, `SELECT post_id, media_id::text, coalesce(position, 0), coalesce(width, 0), coalesce(height, 0), kind
+		FROM media WHERE post_id = ANY($1) AND (kind = 'photo' OR (kind = 'video' AND variant = 'sd')) ORDER BY post_id, position`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("erasure: load photos: %w", err)
 	}
 	defer prow.Close()
 	for prow.Next() {
 		var id int64
+		var kind string
 		ph := &ttv1.Photo{}
-		if err := prow.Scan(&id, &ph.MediaId, &ph.Position, &ph.Width, &ph.Height); err != nil {
+		if err := prow.Scan(&id, &ph.MediaId, &ph.Position, &ph.Width, &ph.Height, &kind); err != nil {
 			return nil, err
 		}
-		if p := byID[id]; p != nil {
+		if p := byID[id]; p != nil && kind == "video" {
+			p.VideoMediaId = ph.MediaId
+		} else if p != nil {
 			p.Photos = append(p.Photos, ph)
 		}
 	}

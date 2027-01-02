@@ -158,6 +158,12 @@ message Post {
   // tt.music.v1 alone. Not stored on the post: the sound's row has them.
   string sound_title = 31;
   string sound_artist = 32;
+  // The video file tks would store: its sd rendition's media id.
+  string video_media_id = 33;
+  // The post's files (cover, photos, video) that this read knows tks never
+  // downloads: the post is too old, or their kind is not fetched. Not
+  // stored on the post.
+  repeated string never_fetched = 34;
 }
 
 // PostMetrics is published on tt.post_metrics.v1, keyed by post_id, when a

@@ -85,6 +85,9 @@ func (l *Ledger) Handle(ctx context.Context, rec *kgo.Record) error {
 			slog.Error("media ledger: undecodable deletion", "topic", rec.Topic, "err", err)
 			return nil
 		}
+		if ev.Reason == mediav1.DeleteReason_DELETE_REASON_NEVER_STORED {
+			return nil // tks's own: there was no file
+		}
 		return l.deleted(ctx, deletion{mediaID: content.MediaID(ev.MediaId), at: tsp(ev.DeletedAt),
 			reason: strings.ToLower(strings.TrimPrefix(ev.Reason.String(), "DELETE_REASON_"))})
 	case deleted:

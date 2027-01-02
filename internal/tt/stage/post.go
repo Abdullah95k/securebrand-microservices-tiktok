@@ -459,6 +459,7 @@ func emitComments(ctx context.Context, d *Deps, b *kafka.Batch, t *tkstaskv1.Tas
 		if cm.CreatedAt != nil {
 			st.NewestSeenUnix = max(st.NewestSeenUnix, cm.CreatedAt.AsTime().Unix())
 		}
+		cm.NeverFetched = d.neverFetched(t, cb.Media, true)
 		if err := d.Emit.Comment(ctx, b, src, cm); err != nil {
 			return err
 		}
@@ -514,7 +515,7 @@ func (d *Deps) authorAvatars(ctx context.Context, b *kafka.Batch, t *tkstaskv1.T
 		return 0, nil
 	}
 	if d.DB != nil {
-		rows, err := d.DB.Query(ctx, `SELECT media_id::text, coalesce(status IN ('stored', 'ready', 'deleted', 'expired'), false)
+		rows, err := d.DB.Query(ctx, `SELECT media_id::text, coalesce(status IN ('stored', 'ready', 'deleted', 'expired', 'given_up'), false)
 			FROM media WHERE media_id = ANY($1::uuid[])`, ids)
 		if err != nil {
 			return 0, err

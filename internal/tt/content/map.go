@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +91,9 @@ type Event struct {
 	// seal sets the event id of a message without an envelope (a
 	// candidate) from its content hash.
 	seal func(hash string)
+	// Never are the files the message names that will never be stored: each
+	// is announced when the message goes out.
+	Never []string
 	// edited sets the message's edited flag and time.
 	edited func(at time.Time)
 }
@@ -533,8 +537,12 @@ func Post(p *ttv1.Post, owner *Owner, captions []*contentv1.CaptionTrack) []*Eve
 	if p.PlaylistId != "" {
 		m.Playlists = []*contentv1.PlaylistRef{{PlaylistId: ID("playlist", p.PlaylistId)}}
 	}
+	if ref := mediaRef(p.VideoMediaId, contentv1.MediaType_MEDIA_TYPE_VIDEO, contentv1.MediaRole_MEDIA_ROLE_CONTENT, 0); ref != nil {
+		m.Media = append(m.Media, ref)
+	}
 	e := newEvent(m, env, topicPost, func(c proto.Message) { sinceFirst(c.(*contentv1.Post)) }, false)
 	e.TextHash = textHash(p.Caption)
+	e.Never = p.NeverFetched
 	e.edited = func(at time.Time) {
 		m.Flags.Edited = proto.Bool(true)
 		m.Flags.EditedAt = exact(timestamppb.New(at))
@@ -548,10 +556,14 @@ const stickerTexts = "tt.sticker_texts"
 // sinceFirst takes out of a post what does not make it a new version: its
 // counts, and what tks sends since 2027-01-02 from answers it always read (a
 // licensed sound's title and artist, the duet or stitch its caption names,
-// the text on the picture). With those, every stored post that has one
+// the text on the picture, the video among the media). With those, every stored post that has one
 // would go out again, each into the analysis service's paid queue.
 func sinceFirst(p *contentv1.Post) {
 	p.Counts, p.Reshare = nil, nil
+	p.Media = slices.DeleteFunc(p.Media, func(r *contentv1.MediaRef) bool { return r.Type == contentv1.MediaType_MEDIA_TYPE_VIDEO })
+	if len(p.Media) == 0 {
+		p.Media = nil
+	}
 	if p.Audio != nil {
 		p.Audio.Title, p.Audio.Artist, p.Audio.Original = "", "", nil
 	}
@@ -676,6 +688,7 @@ func Comment(c *ttv1.Comment) []*Event {
 	e := newEvent(m, env, topicComment, func(c proto.Message) { c.(*contentv1.Comment).Counts = nil }, false)
 	e.Key = idOf("post", c.PostId)
 	e.TextHash = textHash(c.Text)
+	e.Never = c.NeverFetched
 	e.edited = func(at time.Time) {
 		m.Flags.Edited = proto.Bool(true)
 		m.Flags.EditedAt = exact(timestamppb.New(at))

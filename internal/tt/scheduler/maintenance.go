@@ -79,7 +79,7 @@ func (m *Maintenance) Tick(ctx context.Context) error {
 		// Rows never handed over (variants the policy leaves out, media of
 		// jobs without media, failed downloads): their signed links expired
 		// long ago.
-		{`DELETE FROM media WHERE media_id IN (SELECT media_id FROM media WHERE status IN ('discovered','failed','skipped','source_expired')
+		{`DELETE FROM media WHERE media_id IN (SELECT media_id FROM media WHERE status IN ('discovered','failed','skipped','source_expired','given_up')
 			AND discovered_at < $2::timestamptz - make_interval(days => $1) LIMIT 5000)`, ret.MediaRowsDays},
 		// Rows of media handed over stay, as the record that it was, but
 		// without what ties them to a person or its content. An empty

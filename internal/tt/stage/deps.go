@@ -333,6 +333,32 @@ func (d *Deps) media(ctx context.Context, b *kafka.Batch, t *tkstaskv1.Task, src
 	return queued, nil
 }
 
+// neverFetched lists the files of ms that a post or comment names (cover,
+// photos, the sd video, a comment's images) and tks never downloads: no
+// later read would either. The readers are told, or they would wait for
+// them (platform D-234).
+func (d *Deps) neverFetched(t *tkstaskv1.Task, ms []*ttv1.Media, comment bool) []string {
+	// The settings, not this job's: one read without files doesn't mean that
+	// the next check fetches none.
+	include := d.Cfg.TT.Media.Include && (!comment || d.Cfg.Limits.IncludeCommentMedia)
+	var out []string
+	for _, m := range ms {
+		switch m.Kind {
+		case ttv1.MediaKind_MEDIA_KIND_COVER, ttv1.MediaKind_MEDIA_KIND_PHOTO, ttv1.MediaKind_MEDIA_KIND_COMMENT_IMAGE:
+		case ttv1.MediaKind_MEDIA_KIND_VIDEO:
+			if m.Variant != "sd" {
+				continue
+			}
+		default:
+			continue
+		}
+		if !include || !d.Cfg.TT.Media.KindOn(kindName(m.Kind)) || d.tooOld(m, light(t.Limits)) {
+			out = append(out, m.MediaId)
+		}
+	}
+	return out
+}
+
 // hot reports whether userID is on tt.hot's schedule (owner D-088).
 func (d *Deps) hot(ctx context.Context, userID int64) bool {
 	if !d.Cfg.TT.Hot.Enabled || d.DB == nil || userID == 0 {
