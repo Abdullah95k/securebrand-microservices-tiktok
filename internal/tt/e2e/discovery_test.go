@@ -23,6 +23,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/discovery"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/scheduler"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/topics"
 )
 
 // disco is the scheduler's discovery loop on the stack, with the
@@ -135,11 +136,48 @@ func TestEntryCheckAndDormantList(t *testing.T) {
 			c.TT.Discovery.Enabled = true
 			c.TT.Discovery.Sources = map[string]bool{"mention": true, "following": true, "search": true}
 			c.Limits.IncludeComments = false
+			c.TT.Content.Enabled = true
+			c.TT.Media.Include = true
 		}})
 	w := s.World
 	ctx := context.Background()
 	dc := newDisco(s)
 	owner := w.Accounts()[0]
+	// sent are the accounts and posts on the content.* topics, each with its
+	// metrics and media, by user id.
+	sent := func() (accounts map[int64]bool, posts map[int64]int) {
+		t.Helper()
+		s.WaitPersisted(t, ctx)
+		id := func(x, kind string) int64 {
+			n, _ := strconv.ParseInt(strings.TrimPrefix(x, "tt:"+kind+":"), 10, 64)
+			return n
+		}
+		accounts, posts = map[int64]bool{}, map[int64]int{}
+		pub, seen := readContent(t, s), map[string]bool{}
+		for _, m := range pub["content.account.v1"] {
+			if a, ok := m.(*contentv1.Account); ok {
+				accounts[id(a.Envelope.Id, "account")] = true
+			}
+		}
+		for _, m := range pub["content.post.v1"] {
+			if p := m.(*contentv1.Post); !p.Envelope.Partial && !seen[p.Envelope.Id] {
+				seen[p.Envelope.Id] = true
+				posts[id(p.Account.GetId(), "account")]++
+			}
+		}
+		for _, m := range pub["content.metrics.v1"] {
+			if x := m.(*contentv1.Metrics); x.TargetKind == "post" && !seen[x.Envelope.Id] {
+				t.Errorf("metrics of %s without the post", x.Envelope.Id)
+			}
+		}
+		for _, m := range pub["content.media.v1"] {
+			if x := m.(*contentv1.Media); x.OwnerKind == "post" && !seen[x.OwnerId] ||
+				x.OwnerKind == "account" && !accounts[id(x.OwnerId, "account")] {
+				t.Errorf("media of %s without its owner", x.OwnerId)
+			}
+		}
+		return accounts, posts
+	}
 	dc.sc.register(t, owner)
 	dc.sc.tick(t) // the owner's account, backfilled
 	via := strconv.FormatInt(owner.UID, 10)
@@ -186,8 +224,18 @@ func TestEntryCheckAndDormantList(t *testing.T) {
 		t.Errorf("monitored account: %d mention sources", n)
 	}
 
+	s.WaitPersisted(t, ctx)
+	files := topicRecords(t, s, topics.TaskMedia)
 	if n := dc.round(t); n != 6 {
 		t.Fatalf("%d entry checks, want 6", n)
+	}
+	// What they read stays in tks, and no file is fetched, not even a
+	// profile picture: nobody follows them (yet).
+	if accs, posts := sent(); len(accs) != 1 || !accs[owner.UID] || len(posts) != 1 || posts[owner.UID] == 0 {
+		t.Errorf("after the entry checks: accounts %v, posts %v published, want the owner's alone", accs, posts)
+	}
+	if n := topicRecords(t, s, topics.TaskMedia); n != files {
+		t.Errorf("%d files queued by entry checks", n-files)
 	}
 	dc.want(t, iraqi, discovery.StateAdded, "")
 	dc.want(t, quiet, discovery.StateDormant, discovery.ReasonInactive)
@@ -236,6 +284,14 @@ func TestEntryCheckAndDormantList(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM posts WHERE user_id = $1`, iraqi.UID); n != 5 {
 		t.Errorf("added account: %d posts, want 5", n)
+	}
+	// Its first read sends every post, those stored by the check too, and
+	// queues its files.
+	if accs, posts := sent(); len(accs) != 2 || !accs[iraqi.UID] || len(posts) != 2 || posts[iraqi.UID] != 5 {
+		t.Errorf("after the first read: accounts %v, posts %v published, want the added one's 5 too", accs, posts)
+	}
+	if n := topicRecords(t, s, topics.TaskMedia); n <= files {
+		t.Error("the added account's files are not queued")
 	}
 
 	// New signals lift the not-Iraqi account with no read: a second medium

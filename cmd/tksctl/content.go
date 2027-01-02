@@ -52,7 +52,7 @@ func contentExport(ctx context.Context, cfg *config.Config, args []string) (*con
 	}
 	defer db.Close()
 	e := &content.Emitter{DB: db, Producer: p, Options: conformance.Options{Production: cfg.TT.Content.Production},
-		Follows: cfg.TT.Content.Follows}
+		Follows: cfg.TT.Content.Follows, Found: cfg.TT.Content.Found}
 	slog.Info("content export: reading tt.*.v1 up to the persister's offsets", "since", from)
 	res, err := content.Export(ctx, kcfg.Opts(), cfg.Kafka.TopicPrefix, e, content.ExportOptions{
 		Topics: topics.Persisted, Group: ttpersist.Group, New: ttpersist.Sink{}.New, Since: from, Batch: *batch, Idle: *idle})

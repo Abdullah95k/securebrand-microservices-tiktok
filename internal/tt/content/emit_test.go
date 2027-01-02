@@ -9,7 +9,9 @@ import (
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	commonv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/common/v1"
 	ttv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tt/v1"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/ttstore"
@@ -165,4 +167,63 @@ func headerOf(r *kgo.Record, k string) string {
 		}
 	}
 	return ""
+}
+
+// What discovery reads of accounts nobody follows never reaches the change
+// gate; the same posts pass once the account is on the schedule. Other jobs'
+// records pass, also those of an account whose schedule has no user id yet.
+func TestFoundAccountsStayInside(t *testing.T) {
+	ctx := context.Background()
+	e, p := newEmitter(t)
+	jobs := map[string]string{}
+	for _, kind := range []string{"entry", "discover", "backfill", "on_demand"} {
+		var id string
+		if err := e.DB.QueryRow(ctx, `INSERT INTO jobs (job_id, kind, lane, mode, account_ref, params, status)
+			VALUES (gen_random_uuid(), $1, 3, 'full', 'u:x', '{}', 'running') RETURNING job_id::text`, kind).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		jobs[kind] = id
+	}
+	if _, err := e.DB.Exec(ctx, `INSERT INTO account_schedule (account_ref, user_id, enabled, interval_seconds, next_run_at)
+		VALUES ('u:followed', 2, true, 9900, now()), ('u:stopped', 3, false, 9900, now())`); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	read := func(kind string, user, id int64) []proto.Message {
+		at = at.Add(time.Second)
+		o := &commonv1.Observation{ObservedAt: timestamppb.New(at), JobIds: []string{jobs[kind]}}
+		sound := id * 10
+		ps := &ttv1.Post{Obs: o, PostId: id, UserId: user, CreatedAt: timestamppb.New(at), Caption: "a", MusicId: &sound,
+			Kind: ttv1.PostKind_POST_KIND_VIDEO, Counts: &ttv1.PostCounts{}}
+		return append(withMetrics(ps), &ttv1.Music{Obs: o, MusicId: sound, Title: "s"},
+			&ttv1.Account{Obs: o, UserId: user, SecUid: "s", Username: "u", Status: ttv1.AccountStatus_ACCOUNT_STATUS_ACTIVE,
+				Source: ttv1.AccountSource_ACCOUNT_SOURCE_PROFILE_PAGE})
+	}
+	for _, c := range []struct {
+		name string
+		msgs []proto.Message
+		out  bool
+	}{
+		{"entry check, nobody's", read("entry", 1, 11), false},
+		{"hashtag page, nobody's", read("discover", 1, 12), false},
+		{"hashtag page, no longer followed", read("discover", 3, 13), false},
+		{"hashtag page, followed", read("discover", 2, 14), true},
+		{"first read, user id not known yet", read("backfill", 1, 11), true},
+		{"on demand, nobody's", read("on_demand", 4, 12), true},
+	} {
+		if err := e.Emit(ctx, c.msgs); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got := counts(p.take())
+		if sent := got["content.post.v1"] == 1 && got["content.audio.v1"] == 1 && got["content.account.v1"] >= 1; sent != c.out || (!c.out && len(got) > 0) {
+			t.Errorf("%s: sent %v", c.name, got)
+		}
+	}
+	e.Found = true
+	if err := e.Emit(ctx, read("entry", 1, 15)); err != nil {
+		t.Fatal(err)
+	}
+	if got := counts(p.take()); got["content.post.v1"] != 1 {
+		t.Errorf("tt.content.found: %v", got)
+	}
 }

@@ -101,7 +101,7 @@ func runScheduler(ctx context.Context, cfg *config.Config) error {
 	if cfg.TT.Content.Enabled {
 		// The shared contract's coverage and candidates (M15b).
 		ce = &content.Emitter{DB: db, Producer: producer, Options: conformance.Options{Production: cfg.TT.Content.Production},
-			Follows: cfg.TT.Content.Follows}
+			Follows: cfg.TT.Content.Follows, Found: cfg.TT.Content.Found}
 		fin.Content, reaper.Content = ce, ce
 		cands = &content.Candidates{E: ce}
 		if cfg.TT.Discovery.SourceOn(xplat.Source) {

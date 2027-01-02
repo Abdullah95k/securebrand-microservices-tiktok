@@ -47,6 +47,9 @@ type Emitter struct {
 	// Follows publishes the follow links on content.follow.v1
 	// (tt.content.follows; owner D-101).
 	Follows bool
+	// Found also publishes what discovery read of accounts nobody follows
+	// (tt.content.found; followedOnly).
+	Found bool
 }
 
 // Map maps a batch of tt.*.v1 records to contract events. owners gives the
@@ -105,6 +108,12 @@ func latest(es []*Event) []*Event {
 func (e *Emitter) Emit(ctx context.Context, msgs []proto.Message) error {
 	if !e.Follows {
 		msgs = withoutFollows(msgs)
+	}
+	if !e.Found {
+		var err error
+		if msgs, err = e.followedOnly(ctx, msgs); err != nil {
+			return err
+		}
 	}
 	owners, err := e.owners(ctx, msgs)
 	if err != nil {

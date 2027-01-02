@@ -9,7 +9,7 @@ How tks decides whether an account a discovery source found is added to monitori
    - Removed by any client (`DELETE /v1/accounts/{account}`): `blocked`; never read, never added.
    - The source already shows it private, or with no post: straight onto the **dormant list**, with no read.
    - Otherwise it waits for its **entry check** (`pending`).
-2. **The entry check.** The scheduler's leader sends waiting accounts to their check, the most promising first, at most `tt.discovery.entry.batch` a tick and `max_running` at once, in the backfill lane (when the budget pauses backfills, entry checks wait too; monitoring never does). The crawler reads the first page of the account's post list (15 newest posts, by plain HTTP, unsigned) and, only when needed, its profile page. Everything read is stored. Nothing else is read.
+2. **The entry check.** The scheduler's leader sends waiting accounts to their check, the most promising first, at most `tt.discovery.entry.batch` a tick and `max_running` at once, in the backfill lane (when the budget pauses backfills, entry checks wait too; monitoring never does). The crawler reads the first page of the account's post list (15 newest posts, by plain HTTP, unsigned) and, only when needed, its profile page. Everything read is stored. Nothing else is read. **It stays in tks:** what discovery reads of an account nobody follows (entry checks, hashtag and other pages) is not published on `content.*` (`tt.content.found`, off; `tks_content_held_total{record}`), and no file of it is downloaded. Once the account is added, its first read sends its posts of the last year, those stored by the check too.
 3. **The decision**, once what was read is stored:
 
    | The check found | The account |

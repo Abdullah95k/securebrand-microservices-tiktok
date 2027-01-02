@@ -246,6 +246,11 @@ type Content struct {
 	// content.follow.v1 (contracts v1.12.0; owner D-101, signal 11), beside
 	// tt.follow.v1. Off until the platform has made the topic.
 	Follows bool `koanf:"follows"`
+	// Found publishes what discovery reads of accounts nobody follows (its
+	// entry checks and pages) on the content.* topics too. Off: tks keeps it
+	// to judge them, and an account's first read sends its posts once it is
+	// added.
+	Found bool `koanf:"found"`
 	// Media is the contract's media hand-off (M15b): content.media.ready.v1
 	// beside tt.media.ready.v1.
 	Media ContentMedia `koanf:"media"`
