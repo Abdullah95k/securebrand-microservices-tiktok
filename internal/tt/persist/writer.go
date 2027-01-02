@@ -61,6 +61,10 @@ type Writer struct {
 	// Hot splits the delay of new posts into HOT accounts and the rest
 	// (tt.hot.enabled).
 	Hot bool
+	// Light leaves the posts of accounts on light following's longer list
+	// interval (tt.light.mode on; slow_interval_seconds) out of the delay of
+	// new posts: its 3 hours are not asked of them (owner D-232).
+	Light bool
 }
 
 // Rewriter rewrites a batch before it is written (erasure.Suppressor).

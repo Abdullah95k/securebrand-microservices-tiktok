@@ -178,6 +178,30 @@ tt:
     comment_windows:
       - {max_age: 48h, interval: 5m}   # below the interval: each check
       - {max_age: 72h, interval: 3h}
+  # Light following (owner D-232; runbook tks-light.md): accounts that are
+  # neither asked for as HOT, nor marked important (the API), nor among the
+  # full_top with the most comments a day. Every new post comes as before;
+  # comments only of posts with min_comments, TikTok's top max_comments, when
+  # the post is `looks` old (again only if the count grew by look_growth);
+  # at most max_threads reply threads a look, one page each; no metrics
+  # walks; the profile page every page_refresh. off | record (worked out and
+  # counted, nothing read differently) | on.
+  light:
+    mode: "off"
+    every: 30m
+    full_top: 1000
+    down_after: 168h
+    min_comments: 10
+    max_comments: 50
+    looks: [24h, 168h]
+    look_growth: 0.25
+    min_replies: 4
+    max_threads: 5
+    first_read_days: 30
+    media_max_age: 72h
+    page_refresh: 168h
+    quiet_list_interval: 6h
+    quiet_below_posts_per_day: 0.142857
   # Erasure of personal data (owner D-098; internal/tt/erasure): the
   # leader reads lifecycle.erasure.v1 (group tks-erasure). record keeps and
   # counts each request without changing anything; apply carries it out

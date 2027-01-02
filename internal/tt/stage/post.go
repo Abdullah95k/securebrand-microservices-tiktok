@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -90,6 +91,11 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	cc := parse.CommentContext{PostID: sc.PostId, UserID: sc.UserId, PostCreatedAt: sc.CreatedAt}
 	popt := parse.Options{AuthorKey: d.Emit.Key, Query: commentsQuery, Variant: q.DocID}
 
+	// A light look reads the top comments and no more (tt.light).
+	look, pageSize := light(t.Limits), int64(d.Cfg.TT.CommentsPageSize)
+	if look {
+		pageSize = min(pageSize, d.Cfg.TT.Light.MaxComments)
+	}
 	finished, exhausted, stuck := false, false, false
 	for !finished {
 		if kafka.IsDraining(ctx) || st.Pages >= d.Cfg.Crawler.YieldPages || time.Since(started) > d.Cfg.Crawler.YieldAfter {
@@ -101,7 +107,7 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		}
 		cursor := offset(st.Cursor)
 		resp, err := d.Client.Do(ctx, id, graphql.Request{Query: commentsQuery,
-			Vars:   map[string]any{"item_id": sc.PostId, "count": d.Cfg.TT.CommentsPageSize, "cursor": cursor},
+			Vars:   map[string]any{"item_id": sc.PostId, "count": pageSize, "cursor": cursor},
 			PageID: sc.UserId, PageBucket: commentBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
 		c["requests"]++
 		if err != nil {
@@ -145,6 +151,9 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		st.Pages++
 		tally := d.listTally(ctx, t, res, cursor)
 		capped := t.Limits.GetMaxCommentsPerPost() > 0 && st.ItemsSeen >= t.Limits.GetMaxCommentsPerPost()
+		if look && c["comments"] >= d.Cfg.TT.Light.MaxComments {
+			capped = true
+		}
 		switch {
 		case !res.HasMore:
 			finished, exhausted = true, true
@@ -156,7 +165,7 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		default:
 			st.Cursor = strconv.FormatInt(res.Cursor, 10)
 		}
-		again := exhausted && !capped && endsShort(tally) && d.Ckpt.AskedAgain(ctx, t.LineageId, tally.Listed) == nil
+		again := exhausted && !capped && !look && endsShort(tally) && d.Ckpt.AskedAgain(ctx, t.LineageId, tally.Listed) == nil
 		if again {
 			st.Cursor = strconv.FormatInt(max(res.Cursor, cursor+res.Listed), 10)
 		}
@@ -187,11 +196,14 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 			return retry(t, st.Cursor, "30s", "full pass: "+err.Error(), c)
 		}
 	}
+	d.lightLeftOut(t, c, st.ItemsSeen, exhausted)
 	state := jobs.PostComplete
 	switch {
 	case stuck:
 		state = jobs.PostTruncated
 		c["comments_stuck"]++
+	case exhausted && look && c["threads_left"] > 0:
+		state = jobs.PostPartial // its replies are not all read
 	case !exhausted:
 		state = jobs.PostPartial
 		c["comments_capped"]++
@@ -203,8 +215,8 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	// Reported is the post's comment count this read was planned on: the
 	// account stage reads the post again once the count goes past it.
 	_ = d.Ckpt.SetPost(ctx, sc.PostId, checkpoint.PostCache{Reported: sc.CommentCountSeen, NewestComment: newest,
-		ThreadsComplete: !stuck, ReadAt: d.now().Unix()})
-	if sc.IncompleteMark != "" && exhausted {
+		ThreadsComplete: !stuck, ReadAt: d.now().Unix(), Light: look && state != jobs.PostComplete})
+	if sc.IncompleteMark != "" && exhausted && (!look || state == jobs.PostComplete) {
 		_ = d.Ckpt.ClearIncomplete(ctx, sc.PostId, sc.IncompleteMark)
 	}
 	_ = d.Ckpt.ReleasePostRead(ctx, sc.PostId, t.JobId)
@@ -363,6 +375,9 @@ func requestFailed(t *tkstaskv1.Task, cursor string, err error, c map[string]int
 // follow that decision.
 func (d *Deps) fullPass(ctx context.Context, t *tkstaskv1.Task, st *checkpoint.State) (bool, error) {
 	sc := t.GetPost()
+	if light(t.Limits) {
+		return false, nil // a partial read proves no deletion
+	}
 	if !d.Cfg.Scheduler.PostRefresh.DetectDeletions || t.JobId == "" || t.Mode != commonv1.CrawlMode_CRAWL_MODE_FULL {
 		return false, nil
 	}
@@ -394,6 +409,13 @@ func (s *PostStage) threads(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv
 	if !t.Limits.GetIncludeReplies() {
 		return nil
 	}
+	look, kept := light(t.Limits), 0
+	if look || recorded(t.Limits) {
+		// The largest first: a look takes only so many.
+		refs = slices.Clone(refs)
+		slices.SortStableFunc(refs, func(a, b parse.ThreadRef) int { return cmp.Compare(b.ReplyCount, a.ReplyCount) })
+		kept = int(c["threads_kept"])
+	}
 	var out []*tkstaskv1.Task
 	for _, th := range refs {
 		if th.ReplyCount <= int64(th.Inline) {
@@ -403,6 +425,19 @@ func (s *PostStage) threads(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv
 		if prev, ok := d.Ckpt.GetThread(ctx, th.CommentID); ok && th.ReplyCount <= prev && sc.IncompleteMark == "" {
 			c["threads_unchanged"]++
 			continue
+		}
+		if l := d.Cfg.TT.Light; look || recorded(t.Limits) {
+			keep := th.ReplyCount >= l.MinReplies && kept < l.MaxThreads
+			if keep {
+				kept++
+				c["threads_kept"]++
+			}
+			if !keep || th.ReplyCount > int64(d.Cfg.TT.RepliesPageSize) {
+				c["threads_left"]++
+			}
+			if !keep && look {
+				continue
+			}
 		}
 		out = append(out, task.NewThread(t, commonv1.CrawlMode_CRAWL_MODE_FULL, &tkstaskv1.ThreadScope{
 			PostId: sc.PostId, UserId: sc.UserId, PostCreatedAt: sc.CreatedAt, CommentId: th.CommentID,
@@ -692,7 +727,8 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 			return retry(t, st.Cursor, "30s", "produce: "+err.Error(), c)
 		}
 		st.Pages++
-		capped := t.Limits.GetMaxCommentsPerPost() > 0 && st.ItemsSeen >= t.Limits.GetMaxCommentsPerPost()
+		capped := light(t.Limits) || // one page
+			(t.Limits.GetMaxCommentsPerPost() > 0 && st.ItemsSeen >= t.Limits.GetMaxCommentsPerPost())
 		switch {
 		case !res.HasMore:
 			finished, exhausted = true, true
@@ -720,7 +756,10 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	metrics.CommentReads.WithLabelValues("thread", state).Inc()
 	// Read as far as it will be: the next read of the post re-reads it once
 	// its reply count grows.
-	_ = d.Ckpt.SetThread(ctx, sc.CommentId, sc.ReportedReplyCount)
+	// A light look's first page does not count as the thread.
+	if exhausted || !light(t.Limits) {
+		_ = d.Ckpt.SetThread(ctx, sc.CommentId, sc.ReportedReplyCount)
+	}
 	return done(c)
 }
 

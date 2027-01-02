@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/common/v1"
@@ -270,17 +271,37 @@ func (s *AccountStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 func (s *AccountStage) refreshDue(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, c map[string]int64) bool {
 	d := s.D
 	f := d.Cfg.TT.Freshness
-	if t.Seq != 0 || t.Cursor != "" || (!d.due(sc.AccountSeenAt, f.AccountRefresh) && !d.due(sc.PageSeenAt, f.PageRefresh)) {
+	if t.Seq != 0 || t.Cursor != "" {
 		return false
+	}
+	weekly := d.Cfg.TT.Light.PageRefresh
+	dueLight := d.due(sc.AccountSeenAt, weekly)
+	switch {
+	case light(t.Limits):
+		if !dueLight {
+			return false
+		}
+	case !d.due(sc.AccountSeenAt, f.AccountRefresh) && !d.due(sc.PageSeenAt, f.PageRefresh):
+		return false
+	case recorded(t.Limits) && !dueLight:
+		metrics.LightLeftOut.WithLabelValues("page").Inc()
 	}
 	room := int64(float64(f.RefreshPerHour) * f.ListInterval.Hours())
 	if room <= 0 || d.DB == nil || t.Lane == tkstaskv1.Lane_LANE_P0 || sc.AccountSeenAt == nil || sc.PageSeenAt == nil {
 		return true
 	}
+	// By when each was due, a light account's being its own rhythm's.
+	slack := max(weekly-f.AccountRefresh, 0)
+	since := sc.AccountSeenAt.AsTime()
+	if light(t.Limits) {
+		since = since.Add(slack)
+	}
 	var older int64
 	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM account_schedule s JOIN accounts a ON a.user_id = s.user_id
 		WHERE s.enabled AND s.admitted_at IS NOT NULL AND a.status = 'active'
-		  AND coalesce(a.profile_refreshed_at, a.first_seen_at) < $1 LIMIT $2) o`, sc.AccountSeenAt.AsTime(), room).Scan(&older); err != nil {
+		  AND coalesce(a.profile_refreshed_at, a.first_seen_at) < $1::timestamptz
+			- make_interval(secs => CASE WHEN $3 AND s.following = 'light' THEN $4::float8 ELSE 0 END) LIMIT $2) o`,
+		since, room, d.Cfg.TT.Light.On(), slack.Seconds()).Scan(&older); err != nil {
 		slog.Warn("account: refresh order", "err", err)
 		return true
 	}
@@ -654,8 +675,10 @@ const postReadClaim = 6 * time.Hour
 // §4, §5): never read, or its comment count went up since the last read
 // and its comment window allows another read. A post past the last window
 // is read again only on a metrics walk (REFRESH) that sees its count grow.
+// A lightly followed account's posts are read at tt.light's looks instead,
+// and one read so is due a full read once its account is followed fully.
 func (s *AccountStage) commentsTask(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv1.AccountScope, mode commonv1.CrawlMode,
-	windows []config.CommentWindow, p *ttv1.Post) (*tkstaskv1.Task, string) {
+	windows []config.CommentWindow, p *ttv1.Post) (out *tkstaskv1.Task, state string) {
 	d := s.D
 	if !t.Limits.GetIncludeComments() {
 		return nil, jobs.PostSkipped
@@ -665,7 +688,30 @@ func (s *AccountStage) commentsTask(ctx context.Context, t *tkstaskv1.Task, sc *
 		return nil, jobs.PostComplete // nothing to collect
 	}
 	prev, read := d.Ckpt.GetPost(ctx, p.PostId)
-	if read {
+	lim := t.Limits
+	if lim.GetFollowing() != tkstaskv1.Following_FOLLOWING_UNSPECIFIED {
+		created := p.CreatedAt.AsTime()
+		look := d.Cfg.TT.Light.Look(d.now().Sub(created), count, read, time.Unix(prev.ReadAt, 0).Sub(created), prev.Reported)
+		if light(lim) && !look {
+			return nil, jobs.PostSkipped
+		}
+		if recorded(lim) && !look {
+			// Read, but not by light following: nothing of it is counted
+			// among its looks.
+			lim = proto.Clone(lim).(*tkstaskv1.Limits)
+			lim.Following = tkstaskv1.Following_FOLLOWING_UNSPECIFIED
+			defer func() {
+				if out != nil {
+					what := "look"
+					if count < d.Cfg.TT.Light.MinComments {
+						what = "small_post"
+					}
+					metrics.LightLeftOut.WithLabelValues(what).Inc()
+				}
+			}()
+		}
+	}
+	if read && !light(lim) && !prev.Light {
 		if count <= prev.Reported && prev.ThreadsComplete && d.Ckpt.Incomplete(ctx, p.PostId) == "" {
 			return nil, jobs.PostSkipped
 		}
@@ -683,7 +729,9 @@ func (s *AccountStage) commentsTask(ctx context.Context, t *tkstaskv1.Task, sc *
 	if read && d.Cfg.TT.Comments.Order == config.CommentsNewest {
 		cmode = commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL
 	}
-	return task.NewPost(t, cmode, scope), ""
+	out = task.NewPost(t, cmode, scope)
+	out.Limits = lim
+	return out, ""
 }
 
 // commentsDue applies the comment windows to a post read before (at

@@ -71,6 +71,9 @@ type Registration struct {
 	// Enabled false registers the account without checking it (a schedule
 	// that exists stays enabled if it was).
 	Enabled bool
+	// Important marks the account as one to follow fully always (tt.light),
+	// or takes the mark away; nil leaves it.
+	Important *bool
 	// Options are the API's crawl options (JSON) for a new schedule; the
 	// first registration's stay.
 	Options    []byte
@@ -194,16 +197,17 @@ func RegisterTx(ctx context.Context, tx pgx.Tx, r Registration) (Result, error) 
 		res.Outcome = OutcomeJoined
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO account_schedule AS s (account_ref, user_id, enabled, interval_seconds, next_run_at,
-			options, max_age_days, max_posts, origin, admit_priority, admitted_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$5)
+			options, max_age_days, max_posts, origin, admit_priority, admitted_at, created_at, important)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$5,coalesce($13::boolean, false))
 		ON CONFLICT (account_ref) DO UPDATE SET enabled = s.enabled OR EXCLUDED.enabled,
 			interval_seconds = CASE WHEN $12 THEN least(s.interval_seconds, EXCLUDED.interval_seconds) ELSE s.interval_seconds END,
 			user_id = coalesce(s.user_id, EXCLUDED.user_id),
 			origin = CASE WHEN EXCLUDED.origin = 'owner' THEN 'owner' ELSE s.origin END,
-			admit_priority = greatest(s.admit_priority, EXCLUDED.admit_priority)
+			admit_priority = greatest(s.admit_priority, EXCLUDED.admit_priority),
+			important = coalesce($13::boolean, s.important)
 		RETURNING s.admitted_at IS NULL`,
 		ref, nilIfZero(uid), r.Enabled, interval, r.Now, r.Options, r.MaxAgeDays, r.MaxPosts, r.Origin, r.Priority, admitted,
-		explicit).Scan(&res.Queued); err != nil {
+		explicit, r.Important).Scan(&res.Queued); err != nil {
 		return res, err
 	}
 	b := &pgx.Batch{}

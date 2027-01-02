@@ -211,6 +211,11 @@ func TestTTValidate(t *testing.T) {
 		"hot":             {func(t *TT) { t.Hot.Enabled = true }, ""},
 		"hot no cap":      {func(t *TT) { t.Hot.Enabled, t.Hot.MaxAccounts = true, 0 }, "tt.hot"},
 		"hot interval":    {func(t *TT) { t.Hot.Enabled, t.Hot.Interval = true, time.Minute }, "tt.hot"},
+		"light":           {func(t *TT) { t.Light.Mode = LightOn }, ""},
+		"light mode":      {func(t *TT) { t.Light.Mode = "yes" }, "tt.light.mode"},
+		"light looks":     {func(t *TT) { t.Light.Looks = []time.Duration{168 * time.Hour, 24 * time.Hour} }, "tt.light.looks"},
+		"light no look":   {func(t *TT) { t.Light.Looks = nil }, "tt.light.looks"},
+		"light comments":  {func(t *TT) { t.Light.MaxComments = 0 }, "tt.light"},
 		"hot windows":     {func(t *TT) { t.Hot.Enabled = true; t.Hot.CommentWindows[1].MaxAge = time.Hour }, "tt.hot.comment_windows"},
 		"erasure mode":    {func(t *TT) { t.Erasure.Mode = "delete" }, "tt.erasure.mode"},
 		"erasure apply":   {func(t *TT) { t.Erasure.Mode = "apply" }, ""},
@@ -324,5 +329,44 @@ func TestQuietCommentWindowsConfig(t *testing.T) {
 	c.TT.Freshness.QuietCommentWindows = []CommentWindow{{MaxAge: 168 * time.Hour, Interval: time.Hour}, {MaxAge: 48 * time.Hour, Interval: time.Hour}}
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "quiet_comment_windows") {
 		t.Errorf("unordered windows: %v", err)
+	}
+}
+
+// A post's looks under light following (owner D-232): about a day after it,
+// and on day 7 if its comments grew by a quarter; none under 10 comments.
+func TestLightLook(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.TT.Light
+	if l.Mode != LightOff || l.On() || l.FullTop != 1000 || l.Walk() != (MetricsWalk{Every: 24 * time.Hour, Back: 192 * time.Hour}) {
+		t.Fatalf("defaults %+v", l)
+	}
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		name    string
+		age     time.Duration
+		count   int64
+		read    bool
+		readAge time.Duration
+		prev    int64
+		want    bool
+	}{
+		{"under a day", 23 * time.Hour, 500, false, 0, 0, false},
+		{"a day", 25 * time.Hour, 10, false, 0, 0, true},
+		{"few comments", 25 * time.Hour, 9, false, 0, 0, false},
+		{"few at first, then ten", 3 * day, 10, false, 0, 0, true},
+		{"between the looks", 3 * day, 900, true, 25 * time.Hour, 100, false},
+		{"day 7, grown", 7 * day, 125, true, 25 * time.Hour, 100, true},
+		{"day 7, hardly grown", 7 * day, 124, true, 25 * time.Hour, 100, false},
+		{"after day 7", 9 * day, 900, true, 7 * day, 125, false},
+		{"first read of an older post", 20 * day, 50, false, 0, 0, true},
+		{"too old for a first read", 31 * day, 50, false, 0, 0, false},
+		{"read in its first hours, when followed fully", 26 * time.Hour, 80, true, 2 * time.Hour, 20, true},
+	} {
+		if got := l.Look(tc.age, tc.count, tc.read, tc.readAge, tc.prev); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

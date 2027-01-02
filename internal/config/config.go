@@ -347,6 +347,8 @@ type TT struct {
 	// Hot is the faster schedule of the accounts clients watch (owner
 	// D-088; internal/tt/hot).
 	Hot TTHot `koanf:"hot"`
+	// Light follows the less important accounts lightly (owner D-232).
+	Light TTLight `koanf:"light"`
 	// Cost prices tks's day (build brief §8 A5) and holds the owner's
 	// budget per account (D9).
 	Cost TTCost `koanf:"cost"`
@@ -436,6 +438,101 @@ func (h TTHot) Back() time.Duration {
 		return h.CommentWindows[n-1].MaxAge
 	}
 	return 0
+}
+
+// Modes of light following (tt.light.mode).
+const (
+	LightOff    = "off"
+	LightRecord = "record"
+	LightOn     = "on"
+)
+
+// TTLight follows accounts that are neither watched by a client, nor marked
+// important, nor among the most commented, lightly (owner D-232): every new
+// post as soon as before, but only the top comments of posts that have some,
+// at two looks, no walks through older posts, and the profile page weekly.
+type TTLight struct {
+	// Mode is off, record (who would be followed lightly is worked out and
+	// what it would leave out is counted; every account is read fully) or on.
+	Mode string `koanf:"mode"`
+	// Every is how often who is followed fully is worked out.
+	Every time.Duration `koanf:"every"`
+	// FullTop accounts with the most comments a day (TikTok's counts of
+	// their posts of the last 30 days) are followed fully, beside the ones
+	// asked for as HOT or marked important. One of them goes down once it
+	// has been below the line, less a tenth, for DownAfter.
+	FullTop   int           `koanf:"full_top"`
+	DownAfter time.Duration `koanf:"down_after"`
+	// MinComments: a post with fewer is not read for comments; MaxComments:
+	// how many of TikTok's top comments are read.
+	MinComments int64 `koanf:"min_comments"`
+	MaxComments int64 `koanf:"max_comments"`
+	// Looks are the post ages (ascending) its comments are read at: each
+	// once, a later one only when the count grew by LookGrowth since.
+	Looks      []time.Duration `koanf:"looks"`
+	LookGrowth float64         `koanf:"look_growth"`
+	// MaxThreads reply threads a look, of at least MinReplies replies, one
+	// page each.
+	MinReplies int64 `koanf:"min_replies"`
+	MaxThreads int   `koanf:"max_threads"`
+	// FirstReadDays is how far back a new account is read.
+	FirstReadDays int `koanf:"first_read_days"`
+	// MediaMaxAge is tt.media.max_age for these accounts when shorter.
+	MediaMaxAge time.Duration `koanf:"media_max_age"`
+	// PageRefresh is the profile page's refresh.
+	PageRefresh time.Duration `koanf:"page_refresh"`
+	// QuietListInterval is the list check of an account that posts less than
+	// QuietBelowPostsPerDay.
+	QuietListInterval     time.Duration `koanf:"quiet_list_interval"`
+	QuietBelowPostsPerDay float64       `koanf:"quiet_below_posts_per_day"`
+}
+
+// On reports whether accounts are followed lightly, not only counted.
+func (l TTLight) On() bool { return l.Mode == LightOn }
+
+// Walk is the daily read of a light account's list back past the last look,
+// so that every post is seen at it however much the account posts.
+func (l TTLight) Walk() MetricsWalk {
+	const day = 24 * time.Hour
+	return MetricsWalk{Every: day, Back: l.Looks[len(l.Looks)-1] + day}
+}
+
+// Look reports whether a post of count comments and the given age is due a
+// look at its comments. readAge is its age when they were last read, with
+// prev comments; read is false when they never were.
+func (l TTLight) Look(age time.Duration, count int64, read bool, readAge time.Duration, prev int64) bool {
+	if count < l.MinComments || age >= time.Duration(l.FirstReadDays)*24*time.Hour {
+		return false
+	}
+	last := time.Duration(-1)
+	for _, at := range l.Looks {
+		if age >= at {
+			last = at
+		}
+	}
+	switch {
+	case last < 0:
+		return false
+	case !read:
+		return true
+	}
+	return readAge < last && float64(count) >= float64(prev)*(1+l.LookGrowth)
+}
+
+func (l TTLight) validate() error {
+	switch l.Mode {
+	case LightOff, LightRecord, LightOn:
+	default:
+		return fmt.Errorf("tt.light.mode %q must be off, record or on", l.Mode)
+	}
+	if l.Every <= 0 || l.FullTop < 0 || l.DownAfter < 0 || l.MinComments < 1 || l.MaxComments < 1 || l.LookGrowth < 0 || l.MinReplies < 1 ||
+		l.MaxThreads < 0 || l.FirstReadDays < 1 || l.MediaMaxAge < 0 || l.PageRefresh <= 0 || l.QuietListInterval <= 0 || l.QuietBelowPostsPerDay < 0 {
+		return errors.New("tt.light: every, min_comments, max_comments, min_replies, first_read_days, page_refresh and quiet_list_interval > 0, the rest >= 0")
+	}
+	if len(l.Looks) == 0 || l.Looks[0] < 0 || !slices.IsSorted(l.Looks) || l.Walk().Back > time.Duration(l.FirstReadDays)*24*time.Hour {
+		return errors.New("tt.light.looks: at least one, ascending, the last a day before first_read_days")
+	}
+	return nil
 }
 
 // TTErasure is the erasure of personal data (owner D-098, contracts
@@ -1658,6 +1755,9 @@ func (t TT) validate() []error {
 				break
 			}
 		}
+	}
+	if err := t.Light.validate(); err != nil {
+		errs = append(errs, err)
 	}
 	if m := t.Erasure.Mode; m != "off" && m != "record" && m != "apply" {
 		errs = append(errs, fmt.Errorf("tt.erasure.mode %q must be off, record or apply", m))

@@ -167,6 +167,9 @@ type PostCache struct {
 	// ReadAt is when the post's comments were last read (Unix seconds; 0
 	// unknown): tks's comment windows space re-reads by it.
 	ReadAt int64 `json:"read_at,omitempty"`
+	// Light: that read left comments or replies out on purpose (tks's light
+	// following): a full one of the post is due whatever its count.
+	Light bool `json:"light,omitempty"`
 }
 
 const cacheTTL = 45 * 24 * time.Hour

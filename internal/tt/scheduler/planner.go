@@ -92,6 +92,7 @@ type due struct {
 	lastJob  *uuid.UUID
 	walks    []byte
 	hot      bool // on tt.hot's schedule now
+	light    bool // followed lightly (tt.light), or would be in record mode
 }
 
 // Tick admits the new accounts paced admission lets start (tt.admission:
@@ -128,7 +129,10 @@ func (p *Planner) Tick(ctx context.Context) error {
 		), i AS (
 			-- A HOT account's interval; its own is kept for when it leaves.
 			SELECT account_ref, hot AND $6::boolean AS hot,
-				CASE WHEN hot AND $6::boolean THEN least(interval_seconds, $7::int) ELSE interval_seconds END AS secs
+				CASE WHEN hot AND $6::boolean THEN least(interval_seconds, $7::int)
+					-- A light account that hardly posts.
+					WHEN $8::boolean AND following = 'light' THEN greatest(interval_seconds, coalesce(slow_interval_seconds, 0))
+					ELSE interval_seconds END AS secs
 			FROM account_schedule JOIN d USING (account_ref)
 		)
 		UPDATE account_schedule s SET
@@ -138,15 +142,18 @@ func (p *Planner) Tick(ctx context.Context) error {
 				* (1 + (random() * 2 - 1) * $2)),
 			last_run_at = $5
 		FROM i WHERE s.account_ref = i.account_ref
-		RETURNING s.account_ref, s.tier, s.options, s.max_age_days, s.max_posts, s.last_job_id, s.walks, i.hot`,
+		RETURNING s.account_ref, s.tier, s.options, s.max_age_days, s.max_posts, s.last_job_id, s.walks, i.hot,
+			-- A found account not placed yet starts lightly: a wrong guess
+			-- costs a check interval, a year's read for nothing costs more.
+			NOT i.hot AND (coalesce(s.following = 'light', false) OR (s.following IS NULL AND s.origin = 'discovery' AND NOT s.important))`,
 		p.Cfg.Scheduler.PlannerBatch, p.Cfg.Scheduler.Jitter, stretchTiers, stretch, p.now(),
-		p.Cfg.TT.Hot.Enabled, int(p.Cfg.TT.Hot.Interval.Seconds()))
+		p.Cfg.TT.Hot.Enabled, int(p.Cfg.TT.Hot.Interval.Seconds()), p.Cfg.TT.Light.On())
 	if err != nil {
 		return err
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (due, error) {
 		var d due
-		return d, r.Scan(&d.ref, &d.tier, &d.options, &d.maxAge, &d.maxPosts, &d.lastJob, &d.walks, &d.hot)
+		return d, r.Scan(&d.ref, &d.tier, &d.options, &d.maxAge, &d.maxPosts, &d.lastJob, &d.walks, &d.hot, &d.light)
 	})
 	if err != nil {
 		return err
@@ -324,7 +331,25 @@ func (p *Planner) request(ctx context.Context, d due, backfillPaused, beside boo
 	}
 	r := dispatch.Request{Kind: dispatch.KindScheduled, Lane: tkstaskv1.Lane_LANE_P1, Mode: dispatch.ModeIncremental,
 		AccountRef: d.ref, Limits: lim}
+	due := p.Cfg.TT.Freshness.MetricsWalks
+	light := d.light && p.Cfg.TT.Light.On()
+	if light {
+		lim.Following = tkstaskv1.Following_FOLLOWING_LIGHT
+		if !read {
+			first := int64(p.Cfg.TT.Light.FirstReadDays) * 86400
+			if lim.MaxAgeSeconds > 0 {
+				first = min(first, lim.MaxAgeSeconds)
+			}
+			lim.MaxAgeSeconds = first
+		}
+		due = []config.MetricsWalk{p.Cfg.TT.Light.Walk()}
+	} else if d.light && p.Cfg.TT.Light.Mode == config.LightRecord {
+		lim.Following = tkstaskv1.Following_FOLLOWING_LIGHT_RECORD
+	}
 	switch {
+	case !read && backfillPaused && light:
+		// Its first read is small: in the check lane, whole.
+		r.Params = map[string]any{"first_read": true}
 	case !read && backfillPaused && p.Cfg.TT.Freshness.FirstReadDays > 0:
 		// The budget holds the backfill lane: a light first read of the
 		// last first_read_days days in the check lane, so the account's
@@ -344,7 +369,21 @@ func (p *Planner) request(ctx context.Context, d due, backfillPaused, beside boo
 	case beside:
 		// The history job reads the older posts; this check, the new ones.
 	default:
-		if w, ok := DueWalk(p.Cfg.TT.Freshness.MetricsWalks, Walks(d.walks), p.now()); ok && !backfillPaused {
+		w, ok := DueWalk(due, Walks(d.walks), p.now())
+		switch {
+		case ok && light:
+			// Short, and its posts' looks are due: with the checks.
+			r.Mode = dispatch.ModeRefresh
+			depth := int64(w.Back / time.Second)
+			if lim.MaxAgeSeconds > 0 {
+				depth = min(depth, lim.MaxAgeSeconds)
+			}
+			r.Limits.MaxAgeSeconds = depth
+			r.Params = map[string]any{"walk": WalkKey(w)}
+		case ok && !backfillPaused:
+			if lim.Following == tkstaskv1.Following_FOLLOWING_LIGHT_RECORD {
+				metrics.LightLeftOut.WithLabelValues("walk").Inc()
+			}
 			// A walk reads the list from the top, so it stands in for the
 			// check. It goes in the backfill lane too: it is long, and the
 			// delay target is met by the checks.
@@ -447,12 +486,15 @@ func (p *Planner) TierGauges(ctx context.Context) error {
 	}
 	// An account counts from its admission: one still waiting for it has no
 	// check to miss (2026-12-27: 2,200 waiting hid the real cases for days).
-	// One never found has no record, but inactive_since.
+	// One never found has no record, but inactive_since. A light account on
+	// a longer interval (slow_interval_seconds) gets that much more time.
 	var oldest float64
-	if err := p.DB.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM $1::timestamptz - min(coalesce(s.last_success_at, s.admitted_at))), 0)
+	if err := p.DB.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM $1::timestamptz - min(coalesce(s.last_success_at, s.admitted_at)
+			+ make_interval(secs => CASE WHEN $2 AND s.following = 'light'
+				THEN greatest(coalesce(s.slow_interval_seconds, 0) - s.interval_seconds, 0) ELSE 0 END))), 0)
 		FROM account_schedule s LEFT JOIN accounts a ON a.user_id = s.user_id
 		WHERE s.enabled AND s.admitted_at IS NOT NULL AND coalesce(a.status, 'active') = 'active' AND s.inactive_since IS NULL`,
-		p.now()).Scan(&oldest); err != nil {
+		p.now(), p.Cfg.TT.Light.On()).Scan(&oldest); err != nil {
 		return err
 	}
 	metrics.CheckOldest.Set(math.Max(oldest, 0))
@@ -462,8 +504,9 @@ func (p *Planner) TierGauges(ctx context.Context) error {
 	var overdue int64
 	if err := p.DB.QueryRow(ctx, `SELECT count(*) FROM account_schedule s JOIN accounts a ON a.user_id = s.user_id
 		WHERE s.enabled AND s.admitted_at IS NOT NULL AND a.status = 'active'
-		  AND coalesce(a.profile_refreshed_at, a.first_seen_at) < $1::timestamptz - make_interval(secs => $2)`,
-		p.now(), (p.Cfg.TT.Freshness.AccountRefresh + 24*time.Hour).Seconds()).Scan(&overdue); err != nil {
+		  AND coalesce(a.profile_refreshed_at, a.first_seen_at) < $1::timestamptz - make_interval(secs => CASE WHEN $4 AND s.following = 'light' THEN $3::float8 ELSE $2::float8 END)`,
+		p.now(), (p.Cfg.TT.Freshness.AccountRefresh + 24*time.Hour).Seconds(), (p.Cfg.TT.Light.PageRefresh + 24*time.Hour).Seconds(),
+		p.Cfg.TT.Light.On()).Scan(&overdue); err != nil {
 		return err
 	}
 	metrics.RefreshOverdue.Set(float64(overdue))

@@ -238,7 +238,7 @@ func (w *Writer) Posts(ctx context.Context, ps []*ttv1.Post) error {
 	written("post", n, start)
 	got.publish()
 	metrics.PersistRows.WithLabelValues("post", "unchanged").Add(float64(int64(len(ps)) - n))
-	observeDelay(ps, fresh, now)
+	observeDelay(w.onTime(ctx, ps, fresh), fresh, now)
 	if w.Hot {
 		w.observeHotDelay(ctx, ps, fresh, now)
 	}
@@ -325,6 +325,39 @@ func observeDelay(ps []*ttv1.Post, fresh []int64, storedAt time.Time) {
 		}
 		metrics.PostStoreDelay.WithLabelValues(*modeName(p.Obs)).Observe(d.Seconds())
 	}
+}
+
+// onTime returns the posts whose delay counts: with Light, not those of
+// accounts on the longer interval.
+func (w *Writer) onTime(ctx context.Context, ps []*ttv1.Post, fresh []int64) []*ttv1.Post {
+	if !w.Light || len(fresh) == 0 {
+		return ps
+	}
+	var users []int64
+	for _, p := range ps {
+		if slices.Contains(fresh, p.PostId) && countsDelay(p.Obs) {
+			users = append(users, p.UserId)
+		}
+	}
+	if len(users) == 0 {
+		return ps
+	}
+	rows, err := w.DB.Query(ctx, `SELECT DISTINCT user_id FROM account_schedule WHERE user_id = ANY($1)
+		AND following = 'light' AND slow_interval_seconds > interval_seconds`, users)
+	if err != nil {
+		return ps // a metric: the posts are stored
+	}
+	slow, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(slow) == 0 {
+		return ps
+	}
+	out := make([]*ttv1.Post, 0, len(ps))
+	for _, p := range ps {
+		if !slices.Contains(slow, p.UserId) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // observeHotDelay records the same delays apart for HOT accounts and the
