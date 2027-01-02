@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
@@ -65,6 +66,9 @@ type PostFacts struct {
 	Caption      string
 	Hashtags     []string
 	TextLanguage string
+	// For the audience, not the score.
+	At              time.Time
+	Comments, Views int64
 }
 
 // Inputs are everything an account's score is computed from: its text, its

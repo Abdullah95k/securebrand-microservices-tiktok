@@ -405,6 +405,14 @@ tt:
     # Discovery stops adding once this many accounts are followed, the
     # owner's included; it goes on finding and scoring. 0 = no cap.
     max_monitored: 0
+    # How many days back an added account is read and followed (its
+    # max_age_days). 0: as every account (limits.max_age_days, 365).
+    first_read_days: 0
+    # Which qualified account is added first. score: the best Iraq score.
+    # audience: those with Iraqi evidence of their own (a place in the name,
+    # bio or 3 captions, a phone number, a .iq link), the most comments a day
+    # first, then views; those known only by who names them come after.
+    order: score
     # Source topic (owner D-027): the comments of posts found by keyword
     # search or hashtag, read once each, the most commented first; their
     # commenters are found as commenters on monitored posts are.

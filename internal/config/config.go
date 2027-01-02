@@ -482,6 +482,14 @@ type Discovery struct {
 	// exits' page loads carry. Finding and checking goes on, so the best
 	// scored ones wait. 0: no cap.
 	MaxMonitored int `koanf:"max_monitored"`
+	// FirstReadDays is how many days back an account discovery adds is read
+	// and followed: its max_age_days, which a client can raise later. 0: as
+	// every account (limits.max_age_days).
+	FirstReadDays int `koanf:"first_read_days"`
+	// Order is which qualified account is added first: score (the best Iraq
+	// score) or audience (those with Iraqi evidence of their own, the most
+	// comments a day first).
+	Order string `koanf:"order"`
 	// Topics reads the comments of topic posts (source topic).
 	Topics TopicReads `koanf:"topics"`
 	// KeywordsFile is the platform's keyword list (Secret keyword-list,
@@ -1549,6 +1557,9 @@ func (t TT) validate() []error {
 	}
 	if t.Discovery.MaxNewPerDay < 0 || t.Discovery.MaxMonitored < 0 || t.Discovery.Client == "" {
 		errs = append(errs, errors.New("tt.discovery: max_new_per_day and max_monitored >= 0 (0: no cap) and client set"))
+	}
+	if d := t.Discovery; d.FirstReadDays < 0 || (d.Order != "score" && d.Order != "audience") {
+		errs = append(errs, errors.New("tt.discovery: first_read_days >= 0 (0: as every account) and order score or audience"))
 	}
 	if e := t.Discovery.Entry; e.ActiveFor <= 0 || e.RecheckAfter <= 0 || e.Batch <= 0 || e.MaxRunning <= 0 || e.MaxAttempts <= 0 ||
 		e.Posts <= 0 {

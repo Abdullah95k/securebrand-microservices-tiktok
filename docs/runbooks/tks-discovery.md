@@ -22,6 +22,8 @@ How tks decides whether an account a discovery source found is added to monitori
    | Public, active, the score does not pass | `not_iraqi` (yet): kept, re-scored with no read when a new signal arrives |
 
 4. **Added.** The leader registers it to the discovery client (`tt.discovery.client`) with origin `discovery`. Its first read, a 365-day backfill, waits in the admission queue behind the owner's accounts, by score ([`tks-import.md`](tks-import.md#the-admission-queue)).
+   **How deep.** `tt.discovery.first_read_days` (0: as every account, 365) is written as the added account's `max_age_days`: its first read and its walks go back that far. Raise it on the account later, and the next year's walk reads the older posts and their comments.
+   **Who first.** `tt.discovery.order`: `score` (default), or `audience`: first the accounts with Iraqi evidence of their own (a place in the name, bio or 3 captions, a phone number, a `.iq` link), the most comments a day first (`discovery_candidates.comments_per_day`, from the last 30 days of the posts the check read), then views; after them those that pass only by who names or follows them, which may be known the world over.
    **How many.** `max_new_per_day` caps what is added in a UTC day; `max_monitored` stops adding once that many accounts are followed, the owner's included. Finding and checking goes on, and the best scored wait first. For both, **0 means no cap**: to stop adding, set `max_new_per_day: 1` or `enabled: false`, never 0.
 5. **Goes quiet.** A discovered account that turns private, banned or gone, or has no post for 90 days, moves to the dormant list: its checks stop, its data stays. Accounts the owner registered are never moved (they get the lighter checks of M10a).
 
