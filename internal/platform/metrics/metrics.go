@@ -208,6 +208,7 @@ var (
 	// Discovery's entry check and dormant list (docs/tiktok/discovery-plan.md §3, §4).
 	DiscoveryFindings   = counterVec("discovery_findings_total", "tks accounts discovery sources found, by source and the state the finding left the account in (added for one already monitored).", "source", "state")
 	EntryChecks         = counterVec("entry_checks_total", "tks entry checks decided, by the account's new state (qualified, not_iraqi, dormant, pending for a retry).", "state")
+	DiscoveryRescored   = counterVec("discovery_rescored_total", "Qualified tks candidates scored again, with the keywords of now, before they are added: stands (added), lower (still passes, waits its new turn), no_longer_passes (not_iraqi).", "result")
 	DiscoveredAccounts  = counter("discovered_accounts_total", "tks accounts discovery registered for monitoring.")
 	DormantMoves        = counterVec("dormant_moves_total", "tks discovered accounts moved from monitoring to the dormant list, by reason (private, inactive, never_posted, banned, gone).", "reason")
 	DiscoveryCandidates = gaugeVec("discovery_candidates", "tks accounts discovery found and does not monitor, by state (pending, checking, qualified, not_iraqi, dormant, blocked; added counts those it registered) (leader scheduler).", "state")
