@@ -381,6 +381,23 @@ func TestNewPostDelay(t *testing.T) {
 	if count("refresh")-ref0 != 1 || count("full") != full0 {
 		t.Errorf("refresh %d, full %d delays observed; want 1 and 0", count("refresh")-ref0, count("full")-full0)
 	}
+	// A walk meets a post over 7 days old for the first time: not a new one.
+	old := func() float64 {
+		var m dto.Metric
+		if err := metrics.OldPostsFound.WithLabelValues("refresh").Write(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m.GetCounter().GetValue()
+	}
+	old0 := old()
+	p4 := with(post(4, time.Now(), 10, nil), commonv1.CrawlMode_CRAWL_MODE_REFRESH)
+	w.Now = func() time.Time { return p4.CreatedAt.AsTime().Add(NewPostAge + time.Second) }
+	if err := w.Posts(ctx, []*ttv1.Post{p4}); err != nil {
+		t.Fatal(err)
+	}
+	if count("refresh")-ref0 != 1 || old()-old0 != 1 {
+		t.Errorf("an old post: %d delays, %v old ones; want 1 and 1", count("refresh")-ref0, old()-old0)
+	}
 	for id, want := range map[int64]string{1: "incremental", 2: "full", 3: "refresh"} {
 		var mode string
 		var at time.Time
@@ -601,6 +618,7 @@ func TestHotPostDelay(t *testing.T) {
 	}
 	hot, rest := count("hot"), count("rest")
 	w.Hot = true
+	w.Now = func() time.Time { return p1.CreatedAt.AsTime().Add(time.Hour) } // new posts, not old ones
 	for range 2 {
 		p1.Obs.Mode, p2.Obs.Mode = commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL, commonv1.CrawlMode_CRAWL_MODE_INCREMENTAL
 		if err := w.Posts(ctx, []*ttv1.Post{p1, p2}); err != nil {

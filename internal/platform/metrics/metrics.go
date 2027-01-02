@@ -239,8 +239,9 @@ var (
 	DiscoverDue       = gaugeVec("discover_targets_due", "tks discovery targets due to be read and not yet claimed, by source (leader scheduler).", "source")
 	// tks's delay before a new post is stored (build brief §8 A2): the
 	// buckets hold the targets (median 1.5 h, 99 % in 3 h, 99.9 % in 6 h).
-	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh); backfills are not counted.",
+	PostStoreDelay = histVec("post_store_delay_seconds", "Time from a new tks post's createTime to its row in Postgres, for posts first read by a scheduled check (mode incremental) or a metrics walk in its place (refresh), at most 7 days after its createTime; backfills are not counted.",
 		[]float64{300, 900, 1800, 3600, 5400, 7200, 9000, 10800, 14400, 21600, 43200, 86400}, "mode")
+	OldPostsFound = counterVec("old_posts_found_total", "Posts first stored by a scheduled check (incremental) or a metrics walk (refresh) more than 7 days after their createTime: made public again, or missed by the backfill. Not new posts, so not in post_store_delay_seconds.", "mode")
 	// HOT accounts, the ones clients watch (owner D-088, tt.hot).
 	AccountRequests   = counterVec("account_requests_total", "registry.account_request.v1 records for TikTok, by outcome: hot (HOT asked for the first time), normal (back to the normal schedule), unchanged (a repeat), unknown (not on tks's schedule, passed over), other_action, invalid.", "outcome")
 	HotAccounts       = gaugeVec("hot_accounts", "tks accounts asked to be HOT, by state: active (on the HOT schedule), over_cap (past tt.hot.max_accounts, on the normal one) (leader scheduler).", "state")

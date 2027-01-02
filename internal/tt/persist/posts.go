@@ -295,9 +295,17 @@ func (w *Writer) markUnavailable(ctx context.Context, ps []*ttv1.Post) error {
 	return nil
 }
 
+// NewPostAge is how old a post may be when it is first stored and still
+// count as a new post a check found. An older one (made public again, or
+// missed by the backfill) says nothing of A2's 3 hours: 2027-01-02, one
+// day's walks met 397 on 6 accounts for the first time, and made 99.2 % on
+// time look like 92.9 %. An account left unchecked for so long is
+// tks_account_check_oldest_seconds' to show.
+const NewPostAge = 7 * 24 * time.Hour
+
 // observeDelay records, once committed, how long each new post took from its
 // createTime to its row (build brief §8 A2), for the posts a scheduled check
-// or a metrics walk found.
+// or a metrics walk found, and counts the old ones they found.
 func observeDelay(ps []*ttv1.Post, fresh []int64, storedAt time.Time) {
 	if len(fresh) == 0 {
 		return
@@ -311,6 +319,10 @@ func observeDelay(ps []*ttv1.Post, fresh []int64, storedAt time.Time) {
 			continue
 		}
 		d := max(storedAt.Sub(p.CreatedAt.AsTime()), 0)
+		if d > NewPostAge {
+			metrics.OldPostsFound.WithLabelValues(*modeName(p.Obs)).Inc()
+			continue
+		}
 		metrics.PostStoreDelay.WithLabelValues(*modeName(p.Obs)).Observe(d.Seconds())
 	}
 }
@@ -325,7 +337,7 @@ func (w *Writer) observeHotDelay(ctx context.Context, ps []*ttv1.Post, fresh []i
 	var found []*ttv1.Post
 	var users []int64
 	for _, p := range ps {
-		if isNew[p.PostId] && countsDelay(p.Obs) {
+		if isNew[p.PostId] && countsDelay(p.Obs) && storedAt.Sub(p.CreatedAt.AsTime()) <= NewPostAge {
 			found, users = append(found, p), append(users, p.UserId)
 		}
 	}
