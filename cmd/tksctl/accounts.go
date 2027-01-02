@@ -97,6 +97,41 @@ func accountsImport(ctx context.Context, cfg *config.Config, args []string) (any
 	return rep, err
 }
 
+// accountsImportant runs `tksctl accounts important FILE [--off]`: it marks
+// FILE's accounts (one a line, as an import's) that are on the schedule as
+// important, so that they are always followed fully (tt.light), or takes
+// the mark away. Counts only: the list is confidential.
+func accountsImportant(ctx context.Context, cfg *config.Config, args []string) (any, error) {
+	file := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		file, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("accounts important", flag.ExitOnError)
+	off := fs.Bool("off", false, "take the mark away")
+	_ = fs.Parse(args)
+	if file == "" && fs.NArg() > 0 {
+		file = fs.Arg(0)
+	}
+	if file == "" {
+		return nil, errors.New("give the file with the accounts, one a line")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	lines, err := accounts.Parse(f)
+	if err != nil {
+		return nil, errors.New("the file can't be read as a list of accounts")
+	}
+	db, err := ttstore.OpenConfig(ctx, cfg.Postgres, 2)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return accounts.MarkImportant(ctx, db, lines, !*off)
+}
+
 // accountsRetireUnfound runs `tksctl accounts retire-unfound` (runbook
 // docs/runbooks/tks-import.md#names-never-found):
 //

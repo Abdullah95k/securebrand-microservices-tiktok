@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"time"
 
@@ -82,20 +81,19 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		// the cap is per post.
 		st.ItemsSeen = sc.ItemsSeen
 	}
-	pass, err := d.fullPass(ctx, t, &st)
-	if err != nil {
-		return retry(t, st.Cursor, "30s", "full pass: "+err.Error(), c)
-	}
 	q, _ := d.Client.Registry.Get(commentsQuery)
 	src := emit.Source{JobID: t.JobId, Query: commentsQuery, Variant: q.DocID, ParserVersion: parse.Version, Mode: t.Mode, Region: regionOf(id)}
 	cc := parse.CommentContext{PostID: sc.PostId, UserID: sc.UserId, PostCreatedAt: sc.CreatedAt}
 	popt := parse.Options{AuthorKey: d.Emit.Key, Query: commentsQuery, Variant: q.DocID}
 
-	// A light look reads the top comments and no more (tt.light).
-	look, pageSize := light(t.Limits), int64(d.Cfg.TT.CommentsPageSize)
-	if look {
-		pageSize = min(pageSize, d.Cfg.TT.Light.MaxComments)
+	if light(t.Limits) {
+		return s.look(ctx, t, id, page, src, cc, popt, c)
 	}
+	pass, err := d.fullPass(ctx, t, &st)
+	if err != nil {
+		return retry(t, st.Cursor, "30s", "full pass: "+err.Error(), c)
+	}
+
 	finished, exhausted, stuck := false, false, false
 	for !finished {
 		if kafka.IsDraining(ctx) || st.Pages >= d.Cfg.Crawler.YieldPages || time.Since(started) > d.Cfg.Crawler.YieldAfter {
@@ -106,29 +104,9 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 			return done(map[string]int64{"cancelled": 1})
 		}
 		cursor := offset(st.Cursor)
-		resp, err := d.Client.Do(ctx, id, graphql.Request{Query: commentsQuery,
-			Vars:   map[string]any{"item_id": sc.PostId, "count": pageSize, "cursor": cursor},
-			PageID: sc.UserId, PageBucket: commentBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
-		c["requests"]++
-		if err != nil {
-			return requestFailed(t, st.Cursor, err, c)
-		}
-		c["wire_bytes"] += resp.BytesIn + resp.BytesOut
-		if resp.Class != detect.OK {
-			return respOutcome(t, resp, st.Cursor, c)
-		}
-		res, rep := parse.Comments(resp.Body, cc, popt)
-		d.Client.Parsed(resp, rep.OK())
-		for _, f := range rep.Optional {
-			metrics.ParseMissingField.WithLabelValues(commentsQuery, f).Inc()
-		}
-		if !rep.OK() {
-			metrics.ParseTotal.WithLabelValues(commentsQuery, strconv.Itoa(parse.Version), "drift").Inc()
-			return classOutcome(t, detect.SchemaDrift, fmt.Sprint(rep.Missing), st.Cursor, c)
-		}
-		metrics.ParseTotal.WithLabelValues(commentsQuery, strconv.Itoa(parse.Version), "ok").Inc()
-		for k, n := range res.Dropped {
-			c["dropped_"+k] += int64(n)
+		res, out, stop := s.page(ctx, t, id, page, cursor, d.Cfg.TT.CommentsPageSize, st.Cursor, cc, popt, c)
+		if stop {
+			return out
 		}
 
 		b := d.Producer.NewBatch()
@@ -151,9 +129,6 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		st.Pages++
 		tally := d.listTally(ctx, t, res, cursor)
 		capped := t.Limits.GetMaxCommentsPerPost() > 0 && st.ItemsSeen >= t.Limits.GetMaxCommentsPerPost()
-		if look && c["comments"] >= d.Cfg.TT.Light.MaxComments {
-			capped = true
-		}
 		switch {
 		case !res.HasMore:
 			finished, exhausted = true, true
@@ -165,7 +140,7 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		default:
 			st.Cursor = strconv.FormatInt(res.Cursor, 10)
 		}
-		again := exhausted && !capped && !look && endsShort(tally) && d.Ckpt.AskedAgain(ctx, t.LineageId, tally.Listed) == nil
+		again := exhausted && !capped && endsShort(tally) && d.Ckpt.AskedAgain(ctx, t.LineageId, tally.Listed) == nil
 		if again {
 			st.Cursor = strconv.FormatInt(max(res.Cursor, cursor+res.Listed), 10)
 		}
@@ -196,14 +171,12 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 			return retry(t, st.Cursor, "30s", "full pass: "+err.Error(), c)
 		}
 	}
-	d.lightLeftOut(t, c, st.ItemsSeen, exhausted)
+	d.recordLeftOut(t, c, st.ItemsSeen)
 	state := jobs.PostComplete
 	switch {
 	case stuck:
 		state = jobs.PostTruncated
 		c["comments_stuck"]++
-	case exhausted && look && c["threads_left"] > 0:
-		state = jobs.PostPartial // its replies are not all read
 	case !exhausted:
 		state = jobs.PostPartial
 		c["comments_capped"]++
@@ -215,12 +188,45 @@ func (s *PostStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	// Reported is the post's comment count this read was planned on: the
 	// account stage reads the post again once the count goes past it.
 	_ = d.Ckpt.SetPost(ctx, sc.PostId, checkpoint.PostCache{Reported: sc.CommentCountSeen, NewestComment: newest,
-		ThreadsComplete: !stuck, ReadAt: d.now().Unix(), Light: look && state != jobs.PostComplete})
-	if sc.IncompleteMark != "" && exhausted && (!look || state == jobs.PostComplete) {
+		ThreadsComplete: !stuck, ReadAt: d.now().Unix()})
+	if sc.IncompleteMark != "" && exhausted {
 		_ = d.Ckpt.ClearIncomplete(ctx, sc.PostId, sc.IncompleteMark)
 	}
 	_ = d.Ckpt.ReleasePostRead(ctx, sc.PostId, t.JobId)
 	return done(c)
+}
+
+// page reads one page of a post's comment list from cursor. A failure is
+// retried from resume. stop ends the task with out.
+func (s *PostStage) page(ctx context.Context, t *tkstaskv1.Task, id *session.Identity, page string, cursor int64, size int, resume string,
+	cc parse.CommentContext, popt parse.Options, c map[string]int64) (res parse.CommentsResult, out Outcome, stop bool) {
+	d := s.D
+	var none parse.CommentsResult
+	resp, err := d.Client.Do(ctx, id, graphql.Request{Query: commentsQuery,
+		Vars:   map[string]any{"item_id": cc.PostID, "count": size, "cursor": cursor},
+		PageID: cc.UserID, PageBucket: commentBucket(t.Lane), Fast: t.Lane == tkstaskv1.Lane_LANE_P0, Lane: topics.LaneName(t.Lane), Referer: page})
+	c["requests"]++
+	if err != nil {
+		return none, requestFailed(t, resume, err, c), true
+	}
+	c["wire_bytes"] += resp.BytesIn + resp.BytesOut
+	if resp.Class != detect.OK {
+		return none, respOutcome(t, resp, resume, c), true
+	}
+	res, rep := parse.Comments(resp.Body, cc, popt)
+	d.Client.Parsed(resp, rep.OK())
+	for _, f := range rep.Optional {
+		metrics.ParseMissingField.WithLabelValues(commentsQuery, f).Inc()
+	}
+	if !rep.OK() {
+		metrics.ParseTotal.WithLabelValues(commentsQuery, strconv.Itoa(parse.Version), "drift").Inc()
+		return none, classOutcome(t, detect.SchemaDrift, fmt.Sprint(rep.Missing), resume, c), true
+	}
+	metrics.ParseTotal.WithLabelValues(commentsQuery, strconv.Itoa(parse.Version), "ok").Inc()
+	for k, n := range res.Dropped {
+		c["dropped_"+k] += int64(n)
+	}
+	return res, Outcome{}, false
 }
 
 // shortBy is how far below TikTok's total a list's end may be before it is
@@ -375,9 +381,6 @@ func requestFailed(t *tkstaskv1.Task, cursor string, err error, c map[string]int
 // follow that decision.
 func (d *Deps) fullPass(ctx context.Context, t *tkstaskv1.Task, st *checkpoint.State) (bool, error) {
 	sc := t.GetPost()
-	if light(t.Limits) {
-		return false, nil // a partial read proves no deletion
-	}
 	if !d.Cfg.Scheduler.PostRefresh.DetectDeletions || t.JobId == "" || t.Mode != commonv1.CrawlMode_CRAWL_MODE_FULL {
 		return false, nil
 	}
@@ -409,34 +412,34 @@ func (s *PostStage) threads(ctx context.Context, t *tkstaskv1.Task, sc *tkstaskv
 	if !t.Limits.GetIncludeReplies() {
 		return nil
 	}
-	look, kept := light(t.Limits), 0
-	if look || recorded(t.Limits) {
-		// The largest first: a look takes only so many.
-		refs = slices.Clone(refs)
-		slices.SortStableFunc(refs, func(a, b parse.ThreadRef) int { return cmp.Compare(b.ReplyCount, a.ReplyCount) })
-		kept = int(c["threads_kept"])
+	kept := 0
+	if recorded(t.Limits) {
+		// The largest first: a look would take only so many.
+		refs, kept = largest(refs), int(c["threads_kept"])
 	}
+	// After a light look every thread is read again: its replies went out
+	// marked as among the top ones.
+	prev, _ := d.Ckpt.GetPost(ctx, sc.PostId)
+	afterLook := prev.Light
 	var out []*tkstaskv1.Task
 	for _, th := range refs {
 		if th.ReplyCount <= int64(th.Inline) {
 			_ = d.Ckpt.SetThread(ctx, th.CommentID, th.ReplyCount)
 			continue
 		}
-		if prev, ok := d.Ckpt.GetThread(ctx, th.CommentID); ok && th.ReplyCount <= prev && sc.IncompleteMark == "" {
+		if prev, ok := d.Ckpt.GetThread(ctx, th.CommentID); ok && th.ReplyCount <= prev && sc.IncompleteMark == "" && !afterLook {
 			c["threads_unchanged"]++
 			continue
 		}
-		if l := d.Cfg.TT.Light; look || recorded(t.Limits) {
-			keep := th.ReplyCount >= l.MinReplies && kept < l.MaxThreads
-			if keep {
+		if recorded(t.Limits) {
+			if s.keepThread(th, kept) {
 				kept++
 				c["threads_kept"]++
-			}
-			if !keep || th.ReplyCount > int64(d.Cfg.TT.RepliesPageSize) {
+				if th.ReplyCount > int64(d.Cfg.TT.RepliesPageSize) {
+					c["threads_left"]++
+				}
+			} else {
 				c["threads_left"]++
-			}
-			if !keep && look {
-				continue
 			}
 		}
 		out = append(out, task.NewThread(t, commonv1.CrawlMode_CRAWL_MODE_FULL, &tkstaskv1.ThreadScope{
@@ -719,6 +722,9 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 		for k, n := range res.Dropped {
 			c["dropped_"+k] += int64(n)
 		}
+		for _, cb := range res.Comments {
+			cb.Comment.Top = sc.Top
+		}
 		b := d.Producer.NewBatch()
 		if err := emitComments(ctx, d, b, t, src, res, &st, c); err != nil {
 			return retry(t, st.Cursor, "30s", err.Error(), c)
@@ -756,8 +762,9 @@ func (s *ThreadStage) Run(ctx context.Context, t *tkstaskv1.Task) Outcome {
 	metrics.CommentReads.WithLabelValues("thread", state).Inc()
 	// Read as far as it will be: the next read of the post re-reads it once
 	// its reply count grows.
-	// A light look's first page does not count as the thread.
-	if exhausted || !light(t.Limits) {
+	// A light look's page does not count as the thread, nor do replies that
+	// went out marked.
+	if !sc.Top && (exhausted || !light(t.Limits)) {
 		_ = d.Ckpt.SetThread(ctx, sc.CommentId, sc.ReportedReplyCount)
 	}
 	return done(c)

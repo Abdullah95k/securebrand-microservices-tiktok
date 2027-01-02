@@ -187,6 +187,7 @@ Notes on the tables:
 | `pinned_by_creator`, `liked_by_creator` | `flags.pinned`, `flags.liked_by_creator` | agree |
 | (derived) | `flags.by_post_owner` | agree (Q8) |
 | `edit_count`, `edited_at` | `flags.edited`, `edited_at` | agree |
+| `top` (tks's own: a light look that left others out) | `selection` TOP (v1.22.0) | since 2027-01-02 |
 | `stick_position` | extras `tt.stick_position` | agree |
 | `labels` (`label_list` texts) | extras `tt.comment_labels` | agree. TikTok's labels look like badges ("Creator", "Friends"), so `author.badges` may fit once their meaning is checked |
 | `status` visible / deleted, `deleted_at` | `status` VISIBLE / **DELETED**, `since` | agree. **For comments tks does say deleted**: absent from a complete re-read (a later sighting restores it) |

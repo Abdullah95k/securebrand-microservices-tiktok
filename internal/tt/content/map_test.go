@@ -155,6 +155,17 @@ func TestCommentThreading(t *testing.T) {
 	if !m.Flags.GetByPostOwner() || m.Extras.Fields["tt.predicted_age_group"].GetStringValue() != "band" {
 		t.Fatalf("flags %v extras %v", m.Flags, m.Extras)
 	}
+	// A light look's comment says so, and is another content than the same
+	// comment of a whole read: the gate lets it out once more without it.
+	marked := comment(t0, 0, nil, nil)
+	marked.Top = true
+	e := Comment(marked)[0]
+	if got := e.Msg.(*contentv1.Comment).Selection; got != contentv1.CommentSelection_COMMENT_SELECTION_TOP || m.Selection != 0 {
+		t.Errorf("selection %v of a top comment, %v of a whole read's", got, m.Selection)
+	}
+	if bytes.Equal(e.Hash, Comment(comment(t0, 0, nil, nil))[0].Hash) {
+		t.Error("the mark does not change the event's hash")
+	}
 	if e := Comment(comment(t0, 0, nil, nil))[0]; e.Key != "tt:post:7400000000000000001" {
 		t.Fatalf("comment key %q, want the post", e.Key)
 	}

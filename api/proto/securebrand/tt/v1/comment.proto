@@ -51,4 +51,7 @@ message Comment {
   CommentStatus status = 21;
   // True when content was removed by an erasure or suppression rule.
   bool redacted = 22;
+  // Read as one of TikTok's top comments (or a reply among them) while
+  // others of the post were left out (tt.light); unset by a whole read.
+  bool top = 23;
 }

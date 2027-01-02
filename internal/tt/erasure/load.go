@@ -210,7 +210,7 @@ func LoadComments(ctx context.Context, db *pgxpool.Pool, ids []int64, at time.Ti
 	rows, err := db.Query(ctx, `SELECT c.post_created_at, c.post_id, c.comment_id, c.user_id, c.parent_comment_id,
 			c.reply_to_comment_id, c.depth, c.author_key, c.author_user_id, c.text, c.text_ranges, c.created_at, c.like_count,
 			c.reply_count, c.liked_by_creator, c.pinned_by_creator, c.stick_position, c.image_media_ids::text[], c.labels,
-			c.language, c.status, c.redacted,
+			c.language, c.status, c.redacted, coalesce(c.top, false),
 			pe.user_id, pe.sec_uid, pe.username, pe.nickname, pe.avatar_url, pe.verified, pe.predicted_age_group
 		FROM comments c LEFT JOIN people pe ON pe.author_key = c.author_key
 		WHERE c.comment_id = ANY($1) ORDER BY c.comment_id`, ids)
@@ -236,7 +236,7 @@ func LoadComments(ctx context.Context, db *pgxpool.Pool, ids []int64, at time.Ti
 		c := &ttv1.Comment{Obs: observation(at)}
 		if err := rows.Scan(&postCreated, &c.PostId, &c.CommentId, &c.UserId, &c.ParentCommentId, &c.ReplyToCommentId,
 			&depth, &key, &authorID, &text, &tr, &created, &c.LikeCount, &c.ReplyCount, &c.LikedByCreator,
-			&c.PinnedByCreator, &stick, &c.ImageMediaIds, &c.Labels, &lang, &status, &c.Redacted,
+			&c.PinnedByCreator, &stick, &c.ImageMediaIds, &c.Labels, &lang, &status, &c.Redacted, &c.Top,
 			&peID, &peSec, &peUser, &peNick, &peAv, &peVerified, &peAg); err != nil {
 			return nil, err
 		}

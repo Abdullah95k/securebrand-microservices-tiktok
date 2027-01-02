@@ -17,7 +17,7 @@ import (
 var commentCols = []string{"post_created_at", "post_id", "comment_id", "user_id", "parent_comment_id",
 	"reply_to_comment_id", "depth", "author_key", "author_user_id", "text", "text_ranges", "created_at", "like_count",
 	"reply_count", "liked_by_creator", "pinned_by_creator", "stick_position", "has_images", "image_media_ids", "labels",
-	"language", "redacted", "content_hash", "first_seen_at", "last_seen_at"}
+	"language", "redacted", "top", "content_hash", "first_seen_at", "last_seen_at"}
 
 var peopleCols = []string{"author_key", "user_id", "sec_uid", "username", "nickname", "avatar_url", "verified",
 	"predicted_age_group", "first_seen_at", "last_seen_at"}
@@ -49,10 +49,14 @@ func commentRow(c *ttv1.Comment) []any {
 	if c.StickPosition != 0 {
 		stick = &c.StickPosition
 	}
+	var top *bool
+	if c.Top {
+		top = &c.Top
+	}
 	return []any{c.PostCreatedAt.AsTime(), c.PostId, c.CommentId, c.UserId, c.ParentCommentId, c.ReplyToCommentId,
 		int16(c.Depth), authorKey, authorID, nilIfEmpty(c.Text), rangesJSON(c.TextRanges), created, c.LikeCount,
 		c.ReplyCount, c.LikedByCreator, c.PinnedByCreator, stick, len(c.ImageMediaIds) > 0, images, c.Labels,
-		nilIfEmpty(c.Language), c.Redacted, hashOf(c.Obs), seen, seen}
+		nilIfEmpty(c.Language), c.Redacted, top, hashOf(c.Obs), seen, seen}
 }
 
 // Comments upserts comments and replies with their authors, and applies

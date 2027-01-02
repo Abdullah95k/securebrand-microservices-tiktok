@@ -5,7 +5,7 @@ The owner's decision of 2027-01-02 (platform D-232, REQ-032): accounts that matt
 ## Who is followed fully
 
 1. Accounts asked for as HOT (`registry.account_request.v1`). tks reads those requests only while `tt.hot.enabled` is true, as it is in production.
-2. Accounts marked **important**: `"important": true` on `POST /v1/accounts` or `PATCH /v1/accounts/{account}`. `false` takes the mark away; leaving it out changes nothing. Any registered client may do either.
+2. Accounts marked **important**: `"important": true` on `POST /v1/accounts` or `PATCH /v1/accounts/{account}`. `false` takes the mark away; leaving it out changes nothing. Any registered client may do either. Many at once, without an API key: `tksctl accounts important FILE [--off]` (`/dev/stdin` works), an account a line as for an import. It marks those on the schedule, adds none, changes nothing else of them and prints counts only.
 3. The `full_top` (1,000) others with the most comments a day: TikTok's own counts of their posts of the last 30 days, or what discovery saw of an account not read yet.
 
 Everyone else is light, the accounts the owner registered too. The leader works it out every 30 minutes. An account goes **up at once**: its next check reads the last 30 days in full, whatever light following left out of them. It goes **down** once it has been below the line (less a tenth) for 7 days.
@@ -26,7 +26,7 @@ What is lost by it: the exact follower count and the link in the bio are up to a
 
 ## How a partly read post looks
 
-`Post.coverage` on `content.post.v1`: `comments_state` `COMMENTS_STATE_PARTIAL`, `reason` `"limit"`, with `comments_collected`, `replies_collected`, `comments_reported` and `completeness`. A post whose comments and replies were all read at a look is `COMPLETE`. A post with fewer than 10 comments is not read, so no coverage goes out for it: its state stays what it was (`NOT_READ` if it never was).
+`Post.coverage` on `content.post.v1`: `comments_state` `COMMENTS_STATE_PARTIAL`, `reason` `"limit"`, with `comments_collected`, `replies_collected`, `comments_reported` and `completeness`. Every comment and reply of such a look carries `selection` `COMMENT_SELECTION_TOP` on `content.comment.v1` (contract v1.22.0), so that nobody takes them for a fair sample. Once the account is followed fully, the whole read of its last 30 days sends the same comments once more without it (`tt.comments.top` keeps the mark). A post whose comments and replies were all read at a look is `COMPLETE`, and its comments carry nothing. A post with fewer than 10 comments is not read, so no coverage goes out for it: its state stays what it was (`NOT_READ` if it never was).
 
 ## Switching it on
 

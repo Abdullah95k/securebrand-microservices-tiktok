@@ -62,6 +62,9 @@ func TestLightFollowing(t *testing.T) {
 	}
 	top, replies := 0, map[int64]int{}
 	for _, c := range comments(h, "first") {
+		if !c.Top {
+			t.Errorf("comment %d (depth %d) of a look that left others out is not marked", c.CommentId, c.Depth)
+		}
 		if c.Depth == 0 {
 			top++
 		} else {
@@ -117,6 +120,11 @@ func TestLightFollowing(t *testing.T) {
 			continue
 		}
 		sameComments(t, comments(h, "full"), p)
+		for _, c := range comments(h, "full") {
+			if c.Top {
+				t.Errorf("comment %d still marked after a whole read", c.CommentId)
+			}
+		}
 		if got := state("full", p); got != jobs.PostComplete {
 			t.Errorf("post %d: %q, want complete", p.ID, got)
 		}
@@ -127,6 +135,42 @@ func TestLightFollowing(t *testing.T) {
 	h.check("again", commonv1.CrawlMode_CRAWL_MODE_REFRESH, sc())
 	if read := postTasks(h, "again"); len(read) != 0 {
 		t.Errorf("read again without a reason: %v", keys(read))
+	}
+}
+
+// A look that reads everything there is marks nothing and the post is
+// complete; the same comments of a later look that leaves some out are
+// marked.
+func TestLightLookWhole(t *testing.T) {
+	h := commentHarness(t, tttest.Options{Faults: signedComments, Spec: fakett.Spec{Seed: 9, Accounts: 1, PostsPerAccount: 2,
+		MaxComments: 3, PostSpacing: 5 * time.Hour}}, &testSigner{})
+	h.d.Cfg.TT.CommentsPageSize, h.d.Cfg.TT.RepliesPageSize = 20, 20 // three requests a look
+	h.d.Cfg.TT.Light.Mode = config.LightOn
+	h.following = tkstaskv1.Following_FOLLOWING_LIGHT
+	w := h.env.World
+	acc := w.Accounts()[0]
+	p := w.AddPost(acc, 45)
+	w.AddReplies(p.Comments[3], 12)
+	w.Advance(25 * time.Hour)
+	marked := func(job string) (all, top int) {
+		for _, c := range comments(h, job) {
+			all++
+			if c.Top {
+				top++
+			}
+		}
+		return all, top
+	}
+	h.check("whole", commonv1.CrawlMode_CRAWL_MODE_FULL, task.ScopeFromRef("u:"+acc.Username))
+	sameComments(t, comments(h, "whole"), p)
+	if all, top := marked("whole"); top != 0 || all == 0 {
+		t.Errorf("%d of %d marked, want none of a whole read", top, all)
+	}
+	w.AddComments(p, 60)
+	w.Advance(6 * 24 * time.Hour)
+	h.check("day 7", commonv1.CrawlMode_CRAWL_MODE_REFRESH, task.ScopeFromRef("u:"+acc.Username))
+	if all, top := marked("day 7"); top != all || all < 50 {
+		t.Errorf("%d of %d marked, want all of a look that left some out", top, all)
 	}
 }
 
