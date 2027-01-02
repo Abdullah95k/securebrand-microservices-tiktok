@@ -133,6 +133,49 @@ func TestEventID(t *testing.T) {
 	}
 }
 
+// What TikTok's answer holds beside the caption: a licensed sound's title
+// and artist, the duet or stitch the caption names with whose post it uses,
+// the text on the picture. None of it makes a stored post a new version.
+func TestPostSoundReshareStickers(t *testing.T) {
+	plain := post(t0, "😂 #stitch with @other.one so true", 5)
+	at := int32(len("XX #stitch with ")) // the emoji is two UTF-16 units
+	plain.TextRanges = []*ttv1.TextRange{{Offset: at, Length: 10, Type: "mention", Person: &ttv1.Person{UserId: proto.Int64(6900000000000000002), Username: "other.one"}}}
+	full := proto.Clone(plain).(*ttv1.Post)
+	full.SoundTitle, full.SoundArtist = "Song", "Band"
+	full.Labels.StickerTexts = []string{"first", "second"}
+	e := Post(full, nil, nil)[0]
+	m := e.Msg.(*contentv1.Post)
+	if a := m.Audio; a.Title != "Song" || a.Artist != "Band" || a.Original == nil || *a.Original {
+		t.Errorf("audio %v", a)
+	}
+	if r := m.Reshare; r.GetType() != contentv1.ReshareType_RESHARE_TYPE_STITCH || r.GetOwner().GetId() != "tt:account:6900000000000000002" || r.PostId != "" {
+		t.Errorf("reshare %v", r)
+	}
+	if got := m.Extras.Fields["tt.sticker_texts"].GetListValue().AsSlice(); len(got) != 2 || got[0] != "first" {
+		t.Errorf("sticker texts %v", got)
+	}
+	e.Seal()
+	if err := Check(m, conformance.Options{Production: true}); err != nil {
+		t.Errorf("conformance: %v", err)
+	}
+	was := Post(plain, nil, nil)[0].Msg.(*contentv1.Post)
+	was.Reshare = nil
+	if want := hashOf(was, func(c proto.Message) { c.(*contentv1.Post).Counts = nil }); !bytes.Equal(e.Hash, want) {
+		t.Error("the hash differs from the one a post stored before had: it would be sent again")
+	}
+	for caption, want := range map[string]contentv1.ReshareType{
+		"#duet with @x": contentv1.ReshareType_RESHARE_TYPE_DUET, "my #duet": 0, "#stitch this": 0, "": 0,
+	} {
+		if got := Post(post(t0, caption, 5), nil, nil)[0].Msg.(*contentv1.Post).Reshare.GetType(); got != want {
+			t.Errorf("%q: %v, want %v", caption, got, want)
+		}
+	}
+	// An original sound names nobody here.
+	if a := Post(post(t0, "x", 5), nil, nil)[0].Msg.(*contentv1.Post).Audio; a.Title+a.Artist != "" || a.Original != nil {
+		t.Errorf("audio of an original sound %v", a)
+	}
+}
+
 func TestCommentThreading(t *testing.T) {
 	root, reply := int64(7600000000000000001), int64(7600000000000000002)
 	cases := []struct {

@@ -219,7 +219,11 @@
         "pinned": true,
         "ad": false,
         "labels": {
-          "ai_generated": true
+          "ai_generated": true,
+          "sticker_texts": [
+            "xxxxx (x_xxx)",
+            "😂😂😂😂"
+          ]
         },
         "category": 104,
         "comments_disabled": false,
@@ -795,7 +799,9 @@
             "format": "webvtt",
             "size_bytes": "1084"
           }
-        ]
+        ],
+        "sound_title": "xxxx xxxxxx xxx",
+        "sound_artist": "Person f88ece"
       },
       "subtitles": [
         {

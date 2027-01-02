@@ -239,6 +239,12 @@ func hashable(msg proto.Message) proto.Message {
 	switch m := c.(type) {
 	case *ttv1.Post:
 		m.Find = nil
+		// Read since 2027-01-02: left out, or every stored post that has
+		// them would be written and sent once more.
+		m.SoundTitle, m.SoundArtist = "", ""
+		if m.Labels != nil {
+			m.Labels.StickerTexts = nil
+		}
 	case *ttv1.Media:
 		m.SourceExpiresAt = nil
 	case *ttv1.PostMetrics:

@@ -157,7 +157,7 @@ Notes on the tables:
 | `video.subtitleInfos` | `captions[]` (with its `source`) and `video.caption_languages` | **done in M17**: fetched, stored, and sent on full post events and as partial post events |
 | — | `relevance` | agree. The mapper sets `region-IQ` from `created_in_country` and language rules (`lang-ckb`). Keyword ids need the shared list |
 | — | `tagged`, `coauthors`, `links`, `uploader_tags`, `platform_topics`, `poll`, `video.live_status`, `chapters` | not on TikTok logged out: unset |
-| — | `reshare` (duet, stitch) | **unknown**, not X: no duet or stitch source id was seen in 253 posts (only `duetEnabled`, `duetDisplay`…) |
+| a caption with `#duet with @…` or `#stitch with @…` | `reshare` (`type`, and `owner` from the mention) | since 2027-01-02. No id or text of the original: none was seen in 253 posts (only `duetEnabled`, `duetDisplay`…) |
 | — | `location` | **unknown**: no `poiInfo` seen in the recordings |
 
 #### Post counts → `content.metrics.v1`
@@ -277,7 +277,9 @@ See Q1.
 | `video.subtitleInfos` (not collected yet) | Shared field `Post.captions`, as it is. `CaptionTrack` needs one more field: **`string source`**, with values `asr` (speech-to-text), `mt` (machine translation), `uploader`, `platform_auto`. `auto_generated` alone can't tell a translation from the original speech. Optional: `string url` with `url_expires_at`, for collectors that reference before downloading |
 | `Media.bitrate` | extras **`tt.bitrate`** on media (YouTube has bitrates too: a candidate for a shared field later) |
 | `Post.hashtags[].id` (TikTok hashtag ids) | extras **`tt.hashtag_ids`** on post, only if analysis or discovery wants them (hashtag pages are keyed by name, so probably not) |
-| `effectStickers`, `stickersOnItem` (served, not read) | extras **`tt.effects`** on post, if collected |
+| `stickersOnItem[].stickerText` | extras **`tt.sticker_texts`** on post (a list, in order), since 2027-01-02 |
+| a licensed sound's `music.title`, `music.authorName` | `audio.title`, `audio.artist` with `audio.original` false, since 2027-01-02; an original sound's hold its maker's name and stay on `content.audio.v1` |
+| `effectStickers` (served, not read) | extras **`tt.effects`** on post, if collected |
 | `Music.commerce` | `Audio.commercial` (exists) |
 | Discovery state `blocked` | `OUTCOME_EXCLUDED`, or a reason (§1, discovery) |
 | `followingVisibility` | extras `tt.following_visibility` (listed) |

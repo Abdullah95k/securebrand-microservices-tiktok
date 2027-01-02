@@ -17,10 +17,12 @@ package content
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	"google.golang.org/protobuf/proto"
@@ -488,8 +490,12 @@ func Post(p *ttv1.Post, owner *Owner, captions []*contentv1.CaptionTrack) []*Eve
 		}
 	}
 	if p.MusicId != nil && *p.MusicId != 0 {
-		m.Audio = &contentv1.AudioRef{AudioId: idOf("audio", *p.MusicId)}
+		m.Audio = &contentv1.AudioRef{AudioId: idOf("audio", *p.MusicId), Title: p.SoundTitle, Artist: p.SoundArtist}
+		if p.SoundTitle != "" || p.SoundArtist != "" {
+			m.Audio.Original = proto.Bool(false)
+		}
 	}
+	m.Reshare = reshare(p)
 	if ref := mediaRef(p.CoverMediaId, contentv1.MediaType_MEDIA_TYPE_IMAGE, contentv1.MediaRole_MEDIA_ROLE_COVER, 0); ref != nil {
 		m.Media = append(m.Media, ref)
 	}
@@ -509,6 +515,13 @@ func Post(p *ttv1.Post, owner *Owner, captions []*contentv1.CaptionTrack) []*Eve
 		if l.AnchorsJson != "" {
 			x["tt.anchors"] = l.AnchorsJson
 		}
+		if len(l.StickerTexts) > 0 {
+			ts := make([]any, len(l.StickerTexts))
+			for i, s := range l.StickerTexts {
+				ts[i] = s
+			}
+			x[stickerTexts] = ts
+		}
 	}
 	if p.DiscoveredVia != ttv1.DiscoveredVia_DISCOVERED_VIA_UNSPECIFIED {
 		x["tt.discovered_via"] = strings.ToLower(strings.TrimPrefix(p.DiscoveredVia.String(), "DISCOVERED_VIA_"))
@@ -520,13 +533,58 @@ func Post(p *ttv1.Post, owner *Owner, captions []*contentv1.CaptionTrack) []*Eve
 	if p.PlaylistId != "" {
 		m.Playlists = []*contentv1.PlaylistRef{{PlaylistId: ID("playlist", p.PlaylistId)}}
 	}
-	e := newEvent(m, env, topicPost, func(c proto.Message) { c.(*contentv1.Post).Counts = nil }, false)
+	e := newEvent(m, env, topicPost, func(c proto.Message) { sinceFirst(c.(*contentv1.Post)) }, false)
 	e.TextHash = textHash(p.Caption)
 	e.edited = func(at time.Time) {
 		m.Flags.Edited = proto.Bool(true)
 		m.Flags.EditedAt = exact(timestamppb.New(at))
 	}
 	return []*Event{e}
+}
+
+// stickerTexts is the extra with the text a creator put on the picture.
+const stickerTexts = "tt.sticker_texts"
+
+// sinceFirst takes out of a post what does not make it a new version: its
+// counts, and what tks sends since 2027-01-02 from answers it always read (a
+// licensed sound's title and artist, the duet or stitch its caption names,
+// the text on the picture). With those, every stored post that has one
+// would go out again, each into the analysis service's paid queue.
+func sinceFirst(p *contentv1.Post) {
+	p.Counts, p.Reshare = nil, nil
+	if p.Audio != nil {
+		p.Audio.Title, p.Audio.Artist, p.Audio.Original = "", "", nil
+	}
+	if x := p.Extras; x != nil {
+		delete(x.Fields, stickerTexts)
+		if len(x.Fields) == 0 {
+			p.Extras = nil
+		}
+	}
+}
+
+// reshareRE is how TikTok begins a duet's or stitch's caption.
+var reshareRE = regexp.MustCompile(`(?i)#(duet|stitch) with @`)
+
+// reshare is the duet or stitch a caption names: its kind and, by the
+// mention behind it, whose post it uses. TikTok's answers hold neither that
+// post's id nor its text (253 recorded posts).
+func reshare(p *ttv1.Post) *contentv1.Reshare {
+	at := reshareRE.FindStringSubmatchIndex(p.Caption)
+	if at == nil {
+		return nil
+	}
+	r := &contentv1.Reshare{Type: contentv1.ReshareType_RESHARE_TYPE_STITCH}
+	if strings.EqualFold(p.Caption[at[2]:at[3]], "duet") {
+		r.Type = contentv1.ReshareType_RESHARE_TYPE_DUET
+	}
+	mention := int32(len(utf16.Encode([]rune(p.Caption[:at[1]-1])))) // the @'s offset
+	for _, t := range p.TextRanges {
+		if t.Type == "mention" && t.Offset == mention {
+			r.Owner = personRef(t.Person)
+		}
+	}
+	return r
 }
 
 // PostMetrics maps a post's counts at a read to content.metrics.v1, keyed
