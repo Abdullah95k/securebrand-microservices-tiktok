@@ -17,6 +17,7 @@ import (
 
 	commonv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/common/v1"
 	tkstaskv1 "github.com/abdullah95k/securebrand-microservices-tiktok/gen/go/securebrand/tks/task/v1"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/crawl/jobs"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
@@ -28,6 +29,9 @@ import (
 // Reaper marks jobs that stopped making progress as partial (or failed when
 // their accounting state is gone), as fbs's does.
 type Reaper struct {
+	// Cfg, when set, lets a closed job's coverage say how its account is
+	// followed (tt.light).
+	Cfg      *config.Config
 	DB       *pgxpool.Pool
 	Jobs     *jobs.Tracker
 	Producer *kafka.Producer
@@ -154,7 +158,7 @@ func (r *Reaper) Tick(ctx context.Context) error {
 			FinishedAt: timestamppb.Now(), Counters: st.Counters, Errors: []string{reason}, Platform: commonv1.Platform_PLATFORM_TIKTOK}
 		err = b.AddProto(ctx, topics.Job, j.id.String(), ev)
 		if err == nil && r.Content != nil {
-			err = addCoverage(ctx, b, r.Content, ev, j.mode)
+			err = addCoverage(ctx, b, r.Content, ev, j.mode, followedLightly(ctx, r.DB, r.Cfg, j.kind, j.ref, nilIfZero(j.userID)))
 		}
 		if err == nil {
 			err = b.Wait(ctx)

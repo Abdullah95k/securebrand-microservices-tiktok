@@ -9,6 +9,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/platform/metrics"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/dispatch"
 )
 
 // Ways an account is followed (account_schedule.following).
@@ -16,6 +17,33 @@ const (
 	FollowFull  = "full"
 	FollowLight = "light"
 )
+
+// followedLight is whether an account_schedule row (s) that is not HOT now is
+// followed lightly. A found account not placed yet starts lightly: a wrong guess
+// costs a check interval, a year's read for nothing costs more.
+const followedLight = `(coalesce(s.following = 'light', false) OR (s.following IS NULL AND s.origin = 'discovery' AND NOT s.important))`
+
+// followedLightly says how a new post of a list job's account would be read
+// now, for the job's coverage ("tt.light"): 0 in full, 1 lightly; in record
+// mode, how it would be. nil: the job reads no account's list, or nobody
+// follows the account. Never why, and nowhere else: who is marked important
+// is confidential.
+func followedLightly(ctx context.Context, db *pgxpool.Pool, cfg *config.Config, kind, ref string, userID *int64) *int64 {
+	if cfg == nil || kind != dispatch.KindScheduled && kind != dispatch.KindBackfill && kind != dispatch.KindOnDemand {
+		return nil
+	}
+	var light bool
+	if err := db.QueryRow(ctx, `SELECT NOT (s.hot AND $3) AND `+followedLight+` FROM account_schedule s
+		WHERE s.enabled AND (s.account_ref = $1 OR s.user_id = $2) ORDER BY s.account_ref = $1 DESC, s.created_at LIMIT 1`,
+		ref, userID, cfg.TT.Hot.Enabled).Scan(&light); err != nil {
+		return nil // not followed, or not known: the counter is left out
+	}
+	n := int64(0)
+	if light && cfg.TT.Light.Mode != config.LightOff {
+		n = 1
+	}
+	return &n
+}
 
 // Levels works out, on the leader, which accounts are followed fully and
 // which lightly (tt.light; owner D-232): fully the ones asked for as HOT or
@@ -133,4 +161,11 @@ func scheduledWalks(cfg *config.Config) []config.MetricsWalk {
 		out = append(append([]config.MetricsWalk{}, out...), cfg.TT.Light.Walk())
 	}
 	return out
+}
+
+func nilIfZero(v int64) *int64 {
+	if v == 0 {
+		return nil
+	}
+	return &v
 }
