@@ -40,6 +40,7 @@ commands:
   apikey revoke --prefix PREFIX
   accounts import FILE --client NAME [--label L]... [--dry-run] [--disable-missing [--confirm] [--force]]
   accounts import --report BATCH --client NAME [--problems]
+  accounts important FILE [--off]                accounts on the schedule, one a line: always followed fully (counts only)
   accounts retire-unfound [--checks 3] [--min-age 72h] [--list FILE] [--apply]   (counts only without --apply)
   discovery keywords seed | discovery keywords import --file F | discovery keywords list [--language L] [--group G]
   discovery stored-mentions [--apply]           people named in posts stored while discovery was off
@@ -111,6 +112,8 @@ func main() {
 		out, err = apikeyRevoke(ctx, cfg, rest)
 	case "accounts import":
 		out, err = accountsImport(ctx, cfg, rest)
+	case "accounts important":
+		out, err = accountsImportant(ctx, cfg, rest)
 	case "accounts retire-unfound":
 		out, err = accountsRetireUnfound(ctx, cfg, rest)
 	case "discovery keywords":

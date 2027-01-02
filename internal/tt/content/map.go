@@ -586,6 +586,9 @@ func Comment(c *ttv1.Comment) []*Event {
 		Counts: &contentv1.Engagement{Likes: itemCount(c.LikeCount), Replies: itemCount(c.ReplyCount)},
 		Status: &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE},
 	}
+	if c.Top {
+		m.Selection = contentv1.CommentSelection_COMMENT_SELECTION_TOP
+	}
 	if ref := personRef(c.Author); ref != nil {
 		m.Author = &contentv1.Author{Account: ref}
 		if c.Author.UserId != nil && *c.Author.UserId != 0 {

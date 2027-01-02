@@ -133,6 +133,9 @@ message ThreadScope {
   int64 items_seen = 6;
   string username = 7;
   bool photo = 8;
+  // The post's read left comments or replies out: these are marked
+  // (tt.v1.Comment.top).
+  bool top = 9;
 }
 
 // FollowScope is one read of a monitored account's following or followers

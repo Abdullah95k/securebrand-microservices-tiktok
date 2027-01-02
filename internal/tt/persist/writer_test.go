@@ -515,6 +515,30 @@ func TestPostUnavailableAndBack(t *testing.T) {
 
 // tks_comments_new_total counts a comment once, when first stored, by its
 // post's age: a recent post's (up to 30 days) and an older post's apart.
+// The mark of a light look's comments is stored, and a whole read takes it
+// away.
+func TestCommentTopMark(t *testing.T) {
+	w := newWriter(t)
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	c := comment(10, 0, t0, "hello", 9001)
+	c.Top, c.Obs = true, obs(t0, "marked")
+	if err := w.Comments(ctx, []*ttv1.Comment{c}); err != nil {
+		t.Fatal(err)
+	}
+	if n := one[int64](t, w.DB, `SELECT count(*) FROM comments WHERE top`); n != 1 {
+		t.Fatalf("%d marked, want 1", n)
+	}
+	whole := comment(10, 0, t0.Add(time.Minute), "hello", 9001)
+	whole.Obs = obs(t0.Add(time.Minute), "whole")
+	if err := w.Comments(ctx, []*ttv1.Comment{whole}); err != nil {
+		t.Fatal(err)
+	}
+	if n := one[int64](t, w.DB, `SELECT count(*) FROM comments WHERE top IS NULL AND edit_count = 0`); n != 1 {
+		t.Error("the whole read did not take the mark away, or counted as an edit")
+	}
+}
+
 func TestCommentsNewByPostAge(t *testing.T) {
 	w := newWriter(t)
 	ctx := context.Background()
