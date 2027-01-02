@@ -28,6 +28,10 @@ What is lost by it: the exact follower count and the link in the bio are up to a
 
 `Post.coverage` on `content.post.v1`: `comments_state` `COMMENTS_STATE_PARTIAL`, `reason` `"limit"`, with `comments_collected`, `replies_collected`, `comments_reported` and `completeness`. Every comment and reply of such a look carries `selection` `COMMENT_SELECTION_TOP` on `content.comment.v1` (contract v1.22.0), so that nobody takes them for a fair sample. Once the account is followed fully, the whole read of its last 30 days sends the same comments once more without it (`tt.comments.top` keeps the mark). A post whose comments and replies were all read at a look is `COMPLETE`, and its comments carry nothing. A post with fewer than 10 comments is not read, so no coverage goes out for it: its state stays what it was (`NOT_READ` if it never was).
 
+## How an account is followed, for the readers
+
+Every list job of a followed account (checks, walks, first reads, on-demand reads) says so on `collection.coverage.v1`: the counter `tt.light` is 0 (a new post would be read in full now) or 1 (lightly); in record mode, how it would be. 0 is written too; a job without it says nothing. Never why: the marks are confidential.
+
 ## Switching it on
 
 1. `tt.light.mode: record`. Nothing is read differently. `tks_accounts_by_following{level}` shows who would be light, `tks_light_left_out_total{what}` what would be left out:

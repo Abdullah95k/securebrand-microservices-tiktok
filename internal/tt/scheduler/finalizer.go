@@ -435,7 +435,7 @@ func (f *Finalizer) finalize(ctx context.Context, id string) error {
 		return err
 	}
 	if f.Content != nil {
-		if err := addCoverage(ctx, b, f.Content, ev, mode); err != nil {
+		if err := addCoverage(ctx, b, f.Content, ev, mode, followedLightly(ctx, f.DB, f.Cfg, kind, ref, userID)); err != nil {
 			return err
 		}
 	}
@@ -915,9 +915,14 @@ func (f *Finalizer) coverageChunk(ctx context.Context, ids []int64, created []ti
 
 // addCoverage puts the job's JobCoverage on collection.coverage.v1 in b,
 // beside its tt.job.v1 event; one that fails tks's check is counted and
-// left out.
-func addCoverage(ctx context.Context, b *kafka.Batch, e *content.Emitter, ev *commonv1.JobEvent, mode string) error {
+// left out. light is how the account is followed (followedLightly; nil:
+// not known).
+func addCoverage(ctx context.Context, b *kafka.Batch, e *content.Emitter, ev *commonv1.JobEvent, mode string, light *int64) error {
 	m := content.JobCoverage(ev, mode)
+	if light != nil {
+		// 0 too: a missing value means it is not known.
+		m.Counters[content.LightCounter] = *light
+	}
 	if err := content.Check(m, e.Options); err != nil {
 		metrics.ContentEvents.WithLabelValues(content.TopicCoverage, "invalid").Inc()
 		slog.Warn("coverage: event breaks the contract, not sent", "job", ev.JobId, "err", err)

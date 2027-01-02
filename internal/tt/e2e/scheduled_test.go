@@ -68,6 +68,9 @@ func checkCoverage(t *testing.T, s *Stack) {
 			t.Errorf("collection.coverage.v1: %v", err)
 		}
 		byJob[c.JobId] = c
+		if n, ok := c.Counters[content.LightCounter]; !ok || n != 0 {
+			t.Errorf("job %s: how its account is followed is %d (%v), want a written 0", c.JobId, n, ok)
+		}
 	}
 	rows, err := s.DB.Query(ctx, `SELECT job_id::text, status, coalesce((counters->>'posts')::bigint, 0) FROM jobs WHERE finished_at IS NOT NULL`)
 	if err != nil {

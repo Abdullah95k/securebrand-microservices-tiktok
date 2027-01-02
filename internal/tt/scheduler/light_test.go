@@ -248,3 +248,43 @@ func TestPlannerLight(t *testing.T) {
 		t.Errorf("oldest check %v s, want the 7 hours less the extra 3 h 15 min", got)
 	}
 }
+
+// How a list job's account is followed, for its coverage: 0 in full, 1
+// lightly (in record mode, how it would be); nothing where it isn't known.
+func TestFollowedLightly(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.exec(t, `INSERT INTO account_schedule (account_ref, user_id, interval_seconds, next_run_at, following, hot, important, origin, enabled) VALUES
+		('u:light', 1, 9900, now(), 'light', false, false, 'owner', true), ('u:full', 2, 9900, now(), 'full', false, false, 'discovery', true),
+		('u:hot', 3, 9900, now(), 'light', true, false, 'discovery', true), ('sec:new', NULL, 9900, now(), NULL, false, false, 'discovery', true),
+		('sec:newmark', NULL, 9900, now(), NULL, false, true, 'discovery', true), ('u:off', 4, 9900, now(), 'light', false, false, 'owner', false)`)
+	e.cfg.TT.Hot.Enabled = true
+	one := int64(1)
+	for _, tc := range []struct {
+		mode, kind, ref string
+		user            *int64
+		want            string
+	}{
+		{config.LightOn, dispatch.KindScheduled, "u:light", nil, "1"},
+		{config.LightRecord, dispatch.KindScheduled, "u:light", nil, "1"},
+		{config.LightOff, dispatch.KindScheduled, "u:light", nil, "0"},
+		{config.LightOn, dispatch.KindOnDemand, "u:renamed", &one, "1"},
+		{config.LightOn, dispatch.KindBackfill, "u:full", nil, "0"},
+		{config.LightOn, dispatch.KindScheduled, "u:hot", nil, "0"},
+		{config.LightOn, dispatch.KindBackfill, "sec:new", nil, "1"},
+		{config.LightOn, dispatch.KindBackfill, "sec:newmark", nil, "0"},
+		{config.LightOn, dispatch.KindOnDemand, "u:nobody", nil, "-"},
+		{config.LightOn, dispatch.KindOnDemand, "u:off", nil, "-"},
+		{config.LightOn, dispatch.KindEntry, "u:light", nil, "-"},
+		{config.LightOn, dispatch.KindFollows, "u:light", nil, "-"},
+	} {
+		e.cfg.TT.Light.Mode = tc.mode
+		got := "-"
+		if n := followedLightly(ctx, e.db, e.cfg, tc.kind, tc.ref, tc.user); n != nil {
+			got = fmt.Sprint(*n)
+		}
+		if got != tc.want {
+			t.Errorf("mode %s, %s of %s: %s, want %s", tc.mode, tc.kind, tc.ref, got, tc.want)
+		}
+	}
+}

@@ -72,6 +72,10 @@ func jobStatus(s commonv1.JobStatus) coveragev1.JobStatus {
 	return coveragev1.JobStatus_JOB_STATUS_UNSPECIFIED
 }
 
+// LightCounter is the counter of a followed account's list jobs that says how
+// it is followed at that moment: 0 in full, 1 lightly (contract v1.23.1).
+const LightCounter = Platform + ".light"
+
 // JobCoverage maps a finished job's tt.job.v1 event to
 // collection.coverage.v1 (key: the job ID), one per job (job_count 1).
 // mode is the job's crawl mode (jobs.mode). The event id is the same for

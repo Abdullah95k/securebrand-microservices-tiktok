@@ -143,9 +143,7 @@ func (p *Planner) Tick(ctx context.Context) error {
 			last_run_at = $5
 		FROM i WHERE s.account_ref = i.account_ref
 		RETURNING s.account_ref, s.tier, s.options, s.max_age_days, s.max_posts, s.last_job_id, s.walks, i.hot,
-			-- A found account not placed yet starts lightly: a wrong guess
-			-- costs a check interval, a year's read for nothing costs more.
-			NOT i.hot AND (coalesce(s.following = 'light', false) OR (s.following IS NULL AND s.origin = 'discovery' AND NOT s.important))`,
+			NOT i.hot AND `+followedLight,
 		p.Cfg.Scheduler.PlannerBatch, p.Cfg.Scheduler.Jitter, stretchTiers, stretch, p.now(),
 		p.Cfg.TT.Hot.Enabled, int(p.Cfg.TT.Hot.Interval.Seconds()), p.Cfg.TT.Light.On())
 	if err != nil {
