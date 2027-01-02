@@ -95,6 +95,9 @@ message PostLabels {
   // AIGCDescription: the creator's own text about AI in the post, as
   // served (empty on most posts).
   string ai_description = 5;
+  // stickersOnItem[].stickerText: the text the creator put on the picture
+  // in TikTok's editor, in order.
+  repeated string sticker_texts = 6;
 }
 
 // Post is published on tt.post.v1, keyed by post_id, when a post is read in
@@ -150,6 +153,11 @@ message Post {
   // Set when discovery part C found the post (the read's own, not stored
   // on the post): the persister records its author as a find.
   PostFind find = 30;
+  // The sound's title and artist when it is a licensed track (music.original
+  // false); an original sound's hold its maker's name and are on
+  // tt.music.v1 alone. Not stored on the post: the sound's row has them.
+  string sound_title = 31;
+  string sound_artist = 32;
 }
 
 // PostMetrics is published on tt.post_metrics.v1, keyed by post_id, when a

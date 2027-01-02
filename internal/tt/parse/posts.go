@@ -250,6 +250,9 @@ func post(it gjson.Result, via ttv1.DiscoveredVia, o Options, rep *Report, dropp
 		b.Music = music(mu, it.Get("author"), o, md, &b, dropped)
 		if b.Music != nil {
 			p.MusicId = proto.Int64(b.Music.MusicId)
+			if o := b.Music.Original; o != nil && !*o {
+				p.SoundTitle, p.SoundArtist = b.Music.Title, b.Music.AuthorName
+			}
 		}
 	}
 	return b, true
@@ -269,6 +272,13 @@ func labels(it gjson.Result) *ttv1.PostLabels {
 		l.AnchorsJson = a.Raw
 	}
 	l.AiDescription = it.Get("AIGCDescription").String()
+	for _, st := range it.Get("stickersOnItem").Array() {
+		for _, t := range st.Get("stickerText").Array() {
+			if s := strings.TrimSpace(t.String()); s != "" {
+				l.StickerTexts = append(l.StickerTexts, s)
+			}
+		}
+	}
 	return l
 }
 

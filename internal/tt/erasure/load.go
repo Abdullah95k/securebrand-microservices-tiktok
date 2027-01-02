@@ -179,6 +179,25 @@ func LoadPosts(ctx context.Context, db *pgxpool.Pool, ids []int64, at time.Time)
 	if err := prow.Err(); err != nil {
 		return nil, err
 	}
+	mrow, err := db.Query(ctx, `SELECT p.post_id, coalesce(m.title, ''), coalesce(m.author_name, '') FROM posts p JOIN music m ON m.music_id = p.music_id
+		WHERE p.post_id = ANY($1) AND NOT m.original`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("erasure: load sounds: %w", err)
+	}
+	defer mrow.Close()
+	for mrow.Next() {
+		var id int64
+		var title, artist string
+		if err := mrow.Scan(&id, &title, &artist); err != nil {
+			return nil, err
+		}
+		if p := byID[id]; p != nil {
+			p.SoundTitle, p.SoundArtist = title, artist
+		}
+	}
+	if err := mrow.Err(); err != nil {
+		return nil, err
+	}
 	srow, err := db.Query(ctx, `SELECT post_id, language, coalesce(language_id, ''), source, source_name, coalesce(version, ''),
 			coalesce(format, ''), coalesce(size_bytes, 0)
 		FROM post_subtitles WHERE post_id = ANY($1) ORDER BY post_id, language, source_name`, ids)
