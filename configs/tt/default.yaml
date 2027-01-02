@@ -49,6 +49,10 @@ tt:
     production: false
     # Follow links on content.follow.v1 (owner D-101): needs the topic.
     follows: true
+    # What discovery reads of accounts nobody follows (entry checks,
+    # hashtag, search and other pages). false: it stays in tks, to judge
+    # them; once an account is added, its first read sends its posts.
+    found: false
     # The media hand-off on content.media.ready.v1 (M15b): tks deletes a
     # file once every required consumer acknowledged it, or at
     # delete_after (from when it was stored; at least 24h).

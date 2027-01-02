@@ -148,6 +148,7 @@ var (
 
 	// Persistence and jobs.
 	PersistRows        = counterVec("persist_rows_total", "Rows written by the persister.", "entity", "op")
+	ContentHeld        = counterVec("content_held_total", "Records discovery read of accounts nobody follows, kept in tks and not published on content.* (tt.content.found off), by record (Post, PostMetrics, Account, Media, Music, ...).", "record")
 	ContentEvents      = counterVec("content_events_total", "The shared contract's content.* events by topic and result: sent; unchanged (the gate held it back); invalid (it broke the contract's conformance checks and was not sent).", "topic", "result")
 	PersistQuarantined = counterVec("persist_quarantined_total", "Records the persister set aside in its quarantine topic: undecodable, or refused by Postgres.", "entity", "reason")
 	// LoopErrors are the leader scheduler's loop ticks that failed, by loop
