@@ -23,6 +23,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/scrape/ratelimit"
 	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/iraq"
+	"github.com/abdullah95k/securebrand-microservices-tiktok/internal/tt/persist"
 )
 
 // Iraq is Iraq's time (UTC+3, no summer time), the owner's.
@@ -148,10 +149,9 @@ func readHeld(ctx context.Context, db *pgxpool.Pool) ([]HeldMedia, error) {
 }
 
 // NewPostAge is how long before the window a post may have been published
-// and still count as a new post a check found: a check that first meets an
-// older post (made public again, or missed by the backfill) found no new
-// post, and its delay of months would say nothing of A2's 3 hours.
-const NewPostAge = 7 * 24 * time.Hour
+// and still count as a new post a check found (persist.NewPostAge: the
+// metric counts the same).
+const NewPostAge = persist.NewPostAge
 
 // ReadStore reads the window's numbers from Postgres.
 func ReadStore(ctx context.Context, db *pgxpool.Pool, w Window) (Store, error) {

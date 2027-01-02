@@ -38,14 +38,15 @@ With more refreshes due than the exits' page loads carry, the accounts read long
 
 **Target:** at least 99 % of new public posts queryable in Postgres within 3 h of their `createTime`, the median within 1.5 h, 99.9 % within 6 h.
 
-- `tks_post_store_delay_seconds{mode}` (the persister): for each post written for the first time, its row's time less its `createTime`, when the read that found it was a scheduled check (`incremental`) or a metrics walk standing in for one (`refresh`). Posts a backfill found are not new and are not counted.
+- `tks_post_store_delay_seconds{mode}` (the persister): for each post written for the first time, its row's time less its `createTime`, when the read that found it was a scheduled check (`incremental`) or a metrics walk standing in for one (`refresh`). Posts a backfill found are not new and are not counted, nor are those already over 7 days old: `tks_old_posts_found_total{mode}` counts them (made public again, or missed by the backfill; many at once from a few accounts are normal when a year's walk meets them).
 - Query 5b of [`deploy/sql/progress.sql`](../../deploy/sql/progress.sql) groups the last day's new posts by delay and counts those an earlier check should have found but did not.
 - In Postgres, `tt.posts.stored_at` and `first_mode` keep the same for every post written since M6c, so the share can be computed for any period:
 
 ```
 SELECT count(*) FILTER (WHERE stored_at - created_at <= interval '3 hours')::float / count(*) AS within_3h,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM stored_at - created_at)) / 3600 AS median_h
-FROM tt.posts WHERE first_mode IN ('incremental', 'refresh') AND stored_at > now() - interval '1 day';
+FROM tt.posts WHERE first_mode IN ('incremental', 'refresh') AND stored_at > now() - interval '1 day'
+  AND stored_at - created_at <= interval '7 days';
 ```
 
 **`TksNewPostsLate`** and **`TksNewPostsMedianLate`**:
