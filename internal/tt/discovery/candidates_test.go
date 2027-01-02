@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -275,6 +276,81 @@ func TestAdmitScoresAgain(t *testing.T) {
 	}
 	want(22, StateAdded)
 	want(21, StateNotIraqi)
+}
+
+// The audience is comments and views a day over the last 30 days; when the
+// posts read are all younger, over the days they cover.
+func TestAudience(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	post := func(hours int, comments int64) PostFacts {
+		return PostFacts{At: now.Add(-time.Duration(hours) * time.Hour), Comments: comments, Views: 10 * comments}
+	}
+	for name, c := range map[string]struct {
+		posts []PostFacts
+		want  float64
+	}{
+		"no post":                    {nil, 0},
+		"one post, all it has":       {[]PostFacts{post(48, 300)}, 10},
+		"an old pinned post is out":  {[]PostFacts{post(48, 300), post(24*400, 9000)}, 10},
+		"busy: three posts in 2 d":   {[]PostFacts{post(5, 100), post(20, 100), post(48, 100)}, 150},
+		"busier: a day at the least": {[]PostFacts{post(1, 100), post(2, 100), post(3, 100)}, 300},
+	} {
+		if comments, views := audience(c.posts, 3, now); comments != c.want || views != 10*c.want {
+			t.Errorf("%s: %v comments and %v views a day, want %v", name, comments, views, c.want)
+		}
+	}
+}
+
+// With order: audience, accounts with Iraqi evidence of their own come
+// first, the largest first; one known only by who names it comes after them
+// however large it is. first_read_days is the added account's depth.
+func TestAdmitByAudience(t *testing.T) {
+	c := newCandidates(t)
+	ctx := context.Background()
+	c.d.Cfg.TT.Discovery.Order = OrderAudience
+	c.d.Cfg.TT.Discovery.FirstReadDays = 60
+	day := 24 * time.Hour
+	const phone = "+964 770 123 4567"
+	for uid, a := range map[int64]struct {
+		bio      string
+		comments int
+	}{41: {phone + " https://shop.iq", 30}, 42: {phone, 3000}, 43: {"", 900000}, 44: {phone, 600}} {
+		c.stored(uid, a.bio, []time.Duration{day}, []string{""})
+		c.exec(`UPDATE posts SET comment_count = $2, play_count = 1 WHERE user_id = $1`, uid, a.comments)
+		o := c.found(uid)
+		if uid == 43 {
+			for via := range 12 {
+				if _, err := c.d.Observe(ctx, Finding{UserID: uid, SecUID: secOf(uid), Username: "user", How: "mention", Via: fmt.Sprint(100 + via)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if st := c.checked(o.Ref, "completed", read); st != StateQualified {
+			t.Fatalf("%d: %s", uid, st)
+		}
+	}
+	var kept float64
+	if err := c.db.QueryRow(ctx, `SELECT comments_per_day FROM discovery_candidates WHERE user_id = 42`).Scan(&kept); err != nil || kept != 100 {
+		t.Errorf("42: %v comments a day kept (%v), want 100", kept, err)
+	}
+	// Two were checked before the audience was kept.
+	c.exec(`UPDATE discovery_candidates SET comments_per_day = NULL, views_per_day = NULL WHERE user_id IN (42, 44)`)
+	client, err := EnsureClient(ctx, c.db, c.d.Cfg.TT.Discovery.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []int64{42, 44, 41, 43} {
+		if n, err := c.d.Admit(ctx, client, 1); err != nil || n != 1 {
+			t.Fatalf("admitted %d: %v", n, err)
+		}
+		if st, _ := c.state("sec:" + secOf(uid)); st != StateAdded {
+			t.Errorf("%d is %s, not added in its turn", uid, st)
+		}
+	}
+	var n int
+	if err := c.db.QueryRow(ctx, `SELECT count(*) FROM account_schedule WHERE max_age_days = 60 AND options = '{"max_age_days": 60}'`).Scan(&n); err != nil || n != 4 {
+		t.Errorf("%d schedules 60 days deep (%v), want 4", n, err)
+	}
 }
 
 // Admit registers qualified accounts under the discovery client, the

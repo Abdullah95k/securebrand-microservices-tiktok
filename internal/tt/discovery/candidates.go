@@ -344,11 +344,12 @@ func (d *Discoverer) decide(ctx context.Context, tx pgx.Tx, c candidate, e Entry
 	if r.Pass {
 		state = StateQualified
 	}
+	comments, views := audience(posts, ec.Posts, now)
 	ev, _ := json.Marshal(r)
 	_, err = tx.Exec(ctx, `UPDATE discovery_candidates SET state = $2, reason = NULL, score = $3, evidence = $4, posts_read = $5,
 		newest_post_at = $6, checked_at = $7, next_check_at = NULL, job_id = NULL, attempts = 0,
-		user_id = coalesce(user_id, $8), updated_at = now() WHERE account_ref = $1`,
-		c.ref, state, r.Score, ev, len(posts), newest, now, uid)
+		user_id = coalesce(user_id, $8), comments_per_day = $9, views_per_day = $10, updated_at = now() WHERE account_ref = $1`,
+		c.ref, state, r.Score, ev, len(posts), newest, now, uid, comments, views)
 	return state, err
 }
 
@@ -397,7 +398,8 @@ func storedAccount(ctx context.Context, q accounts.DB, c candidate) (*storedAcc,
 // recentPosts reads an account's newest stored public posts (pinned ones
 // included: a post is a post), and the newest one's time.
 func recentPosts(ctx context.Context, q DB, userID int64, n int) ([]PostFacts, *time.Time, error) {
-	rows, err := q.Query(ctx, `SELECT created_at, coalesce(region, ''), coalesce(caption, ''), coalesce(hashtags, '{}'), coalesce(text_language, '')
+	rows, err := q.Query(ctx, `SELECT created_at, coalesce(region, ''), coalesce(caption, ''), coalesce(hashtags, '{}'), coalesce(text_language, ''),
+			coalesce(comment_count, 0), coalesce(play_count, 0)
 		FROM posts WHERE user_id = $1 AND status = 'visible' ORDER BY created_at DESC LIMIT $2`, userID, n)
 	if err != nil {
 		return nil, nil, err
@@ -407,12 +409,11 @@ func recentPosts(ctx context.Context, q DB, userID int64, n int) ([]PostFacts, *
 	var newest *time.Time
 	for rows.Next() {
 		var p PostFacts
-		var at time.Time
-		if err := rows.Scan(&at, &p.Region, &p.Caption, &p.Hashtags, &p.TextLanguage); err != nil {
+		if err := rows.Scan(&p.At, &p.Region, &p.Caption, &p.Hashtags, &p.TextLanguage, &p.Comments, &p.Views); err != nil {
 			return nil, nil, err
 		}
 		if newest == nil {
-			newest = &at
+			newest = &p.At
 		}
 		out = append(out, p)
 	}
@@ -603,6 +604,11 @@ func (d *Discoverer) Running(ctx context.Context) (int, error) {
 // (again), so that a keyword turned off since its check brings nobody in.
 // It returns how many it registered.
 func (d *Discoverer) Admit(ctx context.Context, client uuid.UUID, n int) (int, error) {
+	if d.Cfg.TT.Discovery.Order == OrderAudience {
+		if err := d.measure(ctx); err != nil {
+			return 0, err
+		}
+	}
 	now := d.now()
 	if limit := d.Cfg.TT.Discovery.MaxNewPerDay; limit > 0 {
 		day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -648,7 +654,7 @@ const admitLooks = 500
 // registered yet: its score no longer passes (not Iraqi yet; its entry check
 // stands, and a new signal scores it again), or passes lower than before and
 // others may now come first.
-func (d *Discoverer) again(ctx context.Context, tx pgx.Tx, ref string, before *float64) (score *float64, admit bool, err error) {
+func (d *Discoverer) again(ctx context.Context, tx pgx.Tx, ref string, before *float64, own bool) (score *float64, admit bool, err error) {
 	state, r, err := d.rescored(ctx, tx, ref)
 	if err != nil || r == nil {
 		return before, true, err // nothing stored to score: as decided
@@ -657,7 +663,8 @@ func (d *Discoverer) again(ctx context.Context, tx pgx.Tx, ref string, before *f
 	case state != StateQualified:
 		metrics.DiscoveryRescored.WithLabelValues("no_longer_passes").Inc()
 		return &r.Score, false, nil
-	case before != nil && r.Score < *before-1e-9:
+	case d.Cfg.TT.Discovery.Order == OrderAudience && own && !r.own(),
+		d.Cfg.TT.Discovery.Order != OrderAudience && before != nil && r.Score < *before-1e-9:
 		metrics.DiscoveryRescored.WithLabelValues("lower").Inc()
 		return &r.Score, false, nil
 	}
@@ -675,12 +682,13 @@ func (d *Discoverer) admitOne(ctx context.Context, client uuid.UUID, now time.Ti
 		var uid *int64
 		var score *float64
 		var state string
+		var own bool
 		// Qualified accounts first; then, with admit_low_relevance, the ones
 		// the Iraq score did not pass (owner D-027: kept, crawled last).
-		err := tx.QueryRow(ctx, `SELECT account_ref, user_id, score, state FROM discovery_candidates
+		err := tx.QueryRow(ctx, `SELECT account_ref, user_id, score, state, coalesce(`+ownEvidence+`, false) FROM discovery_candidates
 			WHERE state = 'qualified' OR ($1 AND state = 'not_iraqi')
-			ORDER BY state = 'qualified' DESC, score DESC NULLS LAST, first_seen_at, account_ref LIMIT 1 FOR UPDATE SKIP LOCKED`,
-			d.Cfg.TT.Discovery.AdmitLowRelevance).Scan(&ref, &uid, &score, &state)
+			ORDER BY state = 'qualified' DESC, `+d.admitOrder()+` LIMIT 1 FOR UPDATE SKIP LOCKED`,
+			d.Cfg.TT.Discovery.AdmitLowRelevance).Scan(&ref, &uid, &score, &state, &own)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -702,15 +710,22 @@ func (d *Discoverer) admitOne(ctx context.Context, client uuid.UUID, now time.Ti
 		}
 		if state == StateQualified {
 			var admit bool
-			if score, admit, err = d.again(ctx, tx, ref, score); err != nil || !admit {
+			if score, admit, err = d.again(ctx, tx, ref, score, own); err != nil || !admit {
 				return err
 			}
 		}
 		added = true
-		res, err := accounts.RegisterTx(ctx, tx, accounts.Registration{
+		reg := accounts.Registration{
 			ClientID: client, Ref: ref, UserID: id, Origin: accounts.OriginDiscovery, Priority: Priority(score),
 			DefaultInterval: d.Cfg.TT.Freshness.ListInterval, Enabled: true, Score: score, Now: now,
-		})
+		}
+		if days := d.Cfg.TT.Discovery.FirstReadDays; days > 0 {
+			// As an import's max_age_days: both places, so that either way
+			// of raising it later is seen.
+			reg.MaxAgeDays = &days
+			reg.Options, _ = json.Marshal(map[string]int{"max_age_days": days})
+		}
+		res, err := accounts.RegisterTx(ctx, tx, reg)
 		if err != nil {
 			return err
 		}
