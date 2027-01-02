@@ -220,6 +220,63 @@ func TestAdmitLowRelevance(t *testing.T) {
 	}
 }
 
+// A keyword turned off after an account's check brings nobody in any more
+// (2027-01-02: everyday words among analysis's keywords): each qualified
+// account is scored again, without a read, before it is added. One that no
+// longer passes is not Iraqi yet; one that passes lower waits behind the
+// better ones; the others are added as they were.
+func TestAdmitScoresAgain(t *testing.T) {
+	c := newCandidates(t)
+	ctx := context.Background()
+	c.d.Keywords = &Keywords{DB: c.db, TTL: time.Nanosecond}
+	const word = "رواتب"
+	c.exec(`INSERT INTO discovery_keywords (term, normalized, language, source, variant_of) VALUES ($1, $2, 'ar', 'discovered', 'k')`, word, Normalize(word))
+	day := 24 * time.Hour
+	for uid, bio := range map[int64]string{21: word, 22: word + " +964 770 123 4567", 23: "+964 770 123 4568 https://shop.iq"} {
+		c.stored(uid, bio, []time.Duration{day}, []string{""})
+		if st := c.checked(c.found(uid).Ref, "completed", read); st != StateQualified {
+			t.Fatalf("%d: %s", uid, st)
+		}
+	}
+	client, err := EnsureClient(ctx, c.db, c.d.Cfg.TT.Discovery.Client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	score := func(uid int64) (s float64) {
+		t.Helper()
+		if err := c.db.QueryRow(ctx, `SELECT score FROM discovery_candidates WHERE user_id = $1`, uid).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	both := score(22)
+	if both != score(23) || both <= score(21) {
+		t.Fatalf("scores before: %v, %v, %v", score(21), both, score(23))
+	}
+	// First found, so 22 would come before 23.
+	c.exec(`UPDATE discovery_candidates SET first_seen_at = first_seen_at - interval '1 hour' WHERE user_id = 22`)
+	c.exec(`DELETE FROM discovery_keywords WHERE source = 'discovered'`)
+	want := func(uid int64, state string) {
+		t.Helper()
+		if st, _ := c.state("sec:" + secOf(uid)); st != state {
+			t.Errorf("%d: %s, want %s", uid, st, state)
+		}
+	}
+	if n, err := c.d.Admit(ctx, client, 1); err != nil || n != 1 {
+		t.Fatalf("admitted %d: %v", n, err)
+	}
+	want(23, StateAdded)
+	want(22, StateQualified)
+	if score(22) != both-1 {
+		t.Errorf("22 scores %v, want %v", score(22), both-1)
+	}
+	if n, err := c.d.Admit(ctx, client, 10); err != nil || n != 1 {
+		t.Fatalf("then admitted %d: %v", n, err)
+	}
+	want(22, StateAdded)
+	want(21, StateNotIraqi)
+}
+
 // Admit registers qualified accounts under the discovery client, the
 // highest score first, paced behind the owner's by score, up to the day's
 // cap when one is set; one a client removed meanwhile is blocked instead.
@@ -237,7 +294,7 @@ func TestAdmitAndQuiet(t *testing.T) {
 	}
 	// 12 also writes a phone number: the higher score goes first.
 	c.exec(`UPDATE accounts SET bio = '+964 770 123 4567' WHERE user_id = 12`)
-	c.exec(`UPDATE discovery_candidates SET score = 2 WHERE user_id = 12`)
+	c.exec(`UPDATE discovery_candidates SET score = 2.5 WHERE user_id = 12`)
 	client, err := EnsureClient(ctx, c.db, c.d.Cfg.TT.Discovery.Client)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +332,7 @@ func TestAdmitAndQuiet(t *testing.T) {
 		Scan(&prio, &origin); err != nil {
 		t.Fatal(err)
 	}
-	if prio != accounts.PriorityDiscovered+200 || origin != accounts.OriginDiscovery {
+	if prio != accounts.PriorityDiscovered+250 || origin != accounts.OriginDiscovery {
 		t.Errorf("schedule: priority %d, origin %s", prio, origin)
 	}
 	// The day's cap is spent; the next day admits the rest.

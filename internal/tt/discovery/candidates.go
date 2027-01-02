@@ -455,21 +455,29 @@ func (d *Discoverer) score(ctx context.Context, tx pgx.Tx, ref string, acc *stor
 // rescore scores a not-Iraqi-(yet) candidate again from what is stored,
 // after a new signal, and qualifies it when the score now passes.
 func (d *Discoverer) rescore(ctx context.Context, tx pgx.Tx, ref string) (string, error) {
+	state, _, err := d.rescored(ctx, tx, ref)
+	return state, err
+}
+
+// rescored scores a checked candidate from what is stored and keeps the
+// state and score it gives. The result is nil, and nothing changes, when no
+// account is stored.
+func (d *Discoverer) rescored(ctx context.Context, tx pgx.Tx, ref string) (string, *Result, error) {
 	c, found, err := lockCandidate(ctx, tx, ref, 0)
 	if err != nil || !found {
-		return StateNotIraqi, err
+		return StateNotIraqi, nil, err
 	}
 	acc, err := storedAccount(ctx, tx, c)
 	if err != nil || acc == nil {
-		return StateNotIraqi, err
+		return StateNotIraqi, nil, err
 	}
 	posts, _, err := recentPosts(ctx, tx, acc.userID, d.Cfg.TT.Discovery.Entry.Posts)
 	if err != nil {
-		return StateNotIraqi, err
+		return StateNotIraqi, nil, err
 	}
 	r, err := d.score(ctx, tx, ref, acc, posts)
 	if err != nil {
-		return StateNotIraqi, err
+		return StateNotIraqi, nil, err
 	}
 	state := StateNotIraqi
 	if r.Pass {
@@ -478,7 +486,7 @@ func (d *Discoverer) rescore(ctx context.Context, tx pgx.Tx, ref string) (string
 	ev, _ := json.Marshal(r)
 	_, err = tx.Exec(ctx, `UPDATE discovery_candidates SET state = $2, score = $3, evidence = $4, updated_at = now()
 		WHERE account_ref = $1`, ref, state, r.Score, ev)
-	return state, err
+	return state, &r, err
 }
 
 // Claim takes up to n pending candidates for their entry checks, the most
@@ -591,8 +599,9 @@ func (d *Discoverer) Running(ctx context.Context) (int, error) {
 // first, under the discovery client (paced admission then spaces their
 // first reads, by score: discovery-plan §5.3): all of them, or what is
 // left of tt.discovery.max_new_per_day (UTC days) when it is set. One a
-// client removed meanwhile is blocked instead. It returns how many it
-// registered.
+// client removed meanwhile is blocked instead. Each is scored again first
+// (again), so that a keyword turned off since its check brings nobody in.
+// It returns how many it registered.
 func (d *Discoverer) Admit(ctx context.Context, client uuid.UUID, n int) (int, error) {
 	now := d.now()
 	if limit := d.Cfg.TT.Discovery.MaxNewPerDay; limit > 0 {
@@ -614,7 +623,7 @@ func (d *Discoverer) Admit(ctx context.Context, client uuid.UUID, n int) (int, e
 		return 0, nil
 	}
 	added := 0
-	for added < n {
+	for looked := 0; added < n && looked < admitLooks; looked++ {
 		more, ok, err := d.admitOne(ctx, client, now)
 		if err != nil {
 			return added, err
@@ -629,6 +638,33 @@ func (d *Discoverer) Admit(ctx context.Context, client uuid.UUID, n int) (int, e
 	return added, nil
 }
 
+// admitLooks is how many candidates one Admit settles at most: after many
+// keywords are turned off, most of them may only be put back or lowered, and
+// the next tick goes on.
+const admitLooks = 500
+
+// again scores a qualified candidate again from what is stored, with the
+// keywords of now, and keeps the result. go is false when it is not to be
+// registered yet: its score no longer passes (not Iraqi yet; its entry check
+// stands, and a new signal scores it again), or passes lower than before and
+// others may now come first.
+func (d *Discoverer) again(ctx context.Context, tx pgx.Tx, ref string, before *float64) (score *float64, admit bool, err error) {
+	state, r, err := d.rescored(ctx, tx, ref)
+	if err != nil || r == nil {
+		return before, true, err // nothing stored to score: as decided
+	}
+	switch {
+	case state != StateQualified:
+		metrics.DiscoveryRescored.WithLabelValues("no_longer_passes").Inc()
+		return &r.Score, false, nil
+	case before != nil && r.Score < *before-1e-9:
+		metrics.DiscoveryRescored.WithLabelValues("lower").Inc()
+		return &r.Score, false, nil
+	}
+	metrics.DiscoveryRescored.WithLabelValues("stands").Inc()
+	return &r.Score, true, nil
+}
+
 // admitOne settles the best qualified candidate (or, with
 // tt.discovery.admit_low_relevance, the best not Iraqi one once none is
 // qualified), in one transaction: registered (added), or blocked. more is
@@ -638,12 +674,13 @@ func (d *Discoverer) admitOne(ctx context.Context, client uuid.UUID, now time.Ti
 		var ref string
 		var uid *int64
 		var score *float64
+		var state string
 		// Qualified accounts first; then, with admit_low_relevance, the ones
 		// the Iraq score did not pass (owner D-027: kept, crawled last).
-		err := tx.QueryRow(ctx, `SELECT account_ref, user_id, score FROM discovery_candidates
+		err := tx.QueryRow(ctx, `SELECT account_ref, user_id, score, state FROM discovery_candidates
 			WHERE state = 'qualified' OR ($1 AND state = 'not_iraqi')
 			ORDER BY state = 'qualified' DESC, score DESC NULLS LAST, first_seen_at, account_ref LIMIT 1 FOR UPDATE SKIP LOCKED`,
-			d.Cfg.TT.Discovery.AdmitLowRelevance).Scan(&ref, &uid, &score)
+			d.Cfg.TT.Discovery.AdmitLowRelevance).Scan(&ref, &uid, &score, &state)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -662,6 +699,12 @@ func (d *Discoverer) admitOne(ctx context.Context, client uuid.UUID, now time.Ti
 		if blocked {
 			_, err := tx.Exec(ctx, `UPDATE discovery_candidates SET state = 'blocked', updated_at = now() WHERE account_ref = $1`, ref)
 			return err
+		}
+		if state == StateQualified {
+			var admit bool
+			if score, admit, err = d.again(ctx, tx, ref, score); err != nil || !admit {
+				return err
+			}
 		}
 		added = true
 		res, err := accounts.RegisterTx(ctx, tx, accounts.Registration{

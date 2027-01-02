@@ -198,7 +198,7 @@ Each kind of signal counts once. One **strong** signal passes; so do two **diffe
 | Posts in Arabic or Kurdish | weak |
 | Comments on, or follows, monitored accounts | weak |
 
-The numbers are `tt.discovery.score` (weights, `pass`, `caption_posts_strong`, `audience_strong`, `regions`, `languages`). During testing, check a sample of each kind with the owner ("is this Iraqi?") and tune them. A keyword turned off (`PATCH /v1/discovery/keywords/{id}`) stops counting within 5 minutes.
+The numbers are `tt.discovery.score` (weights, `pass`, `caption_posts_strong`, `audience_strong`, `regions`, `languages`). During testing, check a sample of each kind with the owner ("is this Iraqi?") and tune them. A keyword turned off (`PATCH /v1/discovery/keywords/{id}`) stops counting within 5 minutes. Accounts that already qualified are scored again, from what is stored, just before they are added: one that passed only by that keyword becomes `not_iraqi`, one that now passes lower waits behind the better ones (`tks_discovery_rescored_total{result}`). Accounts already added stay; a keyword turned on again counts for a `not_iraqi` account at its next new signal.
 
 ## Switches
 
